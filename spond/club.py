@@ -66,16 +66,11 @@ class SpondClub(_SpondBase):
         """Retrieve transactions/payments for a Spond Club.
 
         Spond's transactions endpoint returns at most 25 records per request,
-        so this method paginates internally (via recursion on `skip`) until
+        so this method paginates internally (by advancing `skip`) until
         either `max_items` is reached or the server returns an empty page.
 
-        **Caching caveat**: results accumulate on `self.transactions` and
-        the cache is **not** keyed by `club_id` — calling this method again
-        with a different `club_id` on the same instance will append that
-        club's transactions to the same list, mixing the two. If you query
-        multiple clubs from one client, reset the cache between calls
-        (`sc.transactions = None`) or use a fresh `SpondClub` instance per
-        club.
+        Each call fetches its own result. `self.transactions` holds the last
+        successful result, regardless of club. Failed calls do not replace it.
 
         Each transaction dict typically includes at least `id`, `paidAt`,
         `paymentName`, and `paidByName`. See `examples/transactions.py` for
@@ -99,28 +94,33 @@ class SpondClub(_SpondBase):
         Returns
         -------
         list[JSONDict]
-            All transactions accumulated so far (across recursive page
-            fetches). Empty list if the club has no transactions.
+            Transactions retrieved by this call. Empty list if the club has
+            no transactions.
         """
-        if self.transactions is None:
-            self.transactions = []
-
+        transactions: list[JSONDict] = []
         url = f"{self.api_url}transactions"
-        params = None if skip is None else {"skip": skip}
         headers = {**self.auth_headers, "X-Spond-Clubid": club_id}
 
-        async with self.clientsession.get(url, headers=headers, params=params) as r:
-            if r.status == 200:
-                t = await r.json()
-                if len(t) == 0:
-                    return self.transactions
+        while True:
+            params = None if skip is None else {"skip": skip}
+            async with self.clientsession.get(
+                url, headers=headers, params=params
+            ) as r:
+                if r.status != 200:
+                    raise ValueError(f"Transaction request failed with status {r.status}")
+                page = await r.json()
 
-                self.transactions.extend(t)
-                if len(self.transactions) < max_items:
-                    return await self.get_transactions(
-                        club_id=club_id,
-                        skip=len(t) if skip is None else skip + len(t),
-                        max_items=max_items,
-                    )
+            if not isinstance(page, list) or any(
+                not isinstance(row, dict) for row in page
+            ):
+                raise ValueError("Expected a list of transactions")
+            if not page:
+                break
 
-        return self.transactions
+            transactions.extend(page)
+            if len(transactions) >= max_items:
+                break
+            skip = (skip or 0) + len(page)
+
+        self.transactions = transactions
+        return transactions
