@@ -52,7 +52,9 @@ async def club():
         ("description", "Training", None),
     ],
 )
-async def test_event_update_preserves_explicit_values(client, monkeypatch, key, old, new):
+async def test_event_update_preserves_explicit_values(
+    client, monkeypatch, key, old, new
+):
     get = MagicMock(return_value=response({"id": "event-1", key: old}))
     post = MagicMock(return_value=response({"id": "event-1"}))
     monkeypatch.setattr(client.clientsession, "get", get)
@@ -88,7 +90,7 @@ async def test_event_update_does_not_mutate_source_data(client, monkeypatch):
     payload["location"]["address"] = "changed"
     assert original["owners"] == [{"id": "owner-1"}]
     assert updates["attachments"] == [{"id": "attachment-1"}]
-    assert client._EVENT_TEMPLATE == template
+    assert template == client._EVENT_TEMPLATE
 
     await client.update_event("event-1", {})
     assert post.call_args.kwargs["json"]["location"] == template["location"]
@@ -150,7 +152,9 @@ async def test_transactions_are_isolated_per_call(club, monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", [401, 403, 429, 500, 503])
-async def test_transaction_failure_does_not_publish_partial_data(club, monkeypatch, status):
+async def test_transaction_failure_does_not_publish_partial_data(
+    club, monkeypatch, status
+):
     previous = [{"id": "previous"}]
     club.transactions = previous
     failure = response({"error": "failed"}, status)
@@ -167,7 +171,9 @@ async def test_transaction_failure_does_not_publish_partial_data(club, monkeypat
 @pytest.mark.asyncio
 @pytest.mark.parametrize("data", [None, {"error": "unexpected"}, ["not an object"]])
 async def test_transactions_reject_invalid_page(club, monkeypatch, data):
-    monkeypatch.setattr(club.clientsession, "get", MagicMock(return_value=response(data)))
+    monkeypatch.setattr(
+        club.clientsession, "get", MagicMock(return_value=response(data))
+    )
 
     with pytest.raises(ValueError, match="list of transactions"):
         await club.get_transactions("club-a")
