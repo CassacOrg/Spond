@@ -9,6 +9,7 @@ events, posts, and chats. For the separate Spond Club finance API, see
 
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import TYPE_CHECKING, ClassVar
 
 from . import JSONDict
@@ -580,7 +581,8 @@ class Spond(_SpondBase):
             UID of the event to update.
         updates : JSONDict
             Mapping of keys to new values. Only keys present in
-            `_EVENT_TEMPLATE` are honoured. Example:
+            `_EVENT_TEMPLATE` are honoured. A value of `None` leaves the
+            existing field unchanged. Example:
 
             ```python
             await s.update_event(uid, {"description": "New description"})
@@ -595,12 +597,12 @@ class Spond(_SpondBase):
         event = await self._get_entity(self._EVENT, uid)
         url = f"{self.api_url}sponds/{uid}"
 
-        base_event = self._EVENT_TEMPLATE.copy()
+        base_event = deepcopy(self._EVENT_TEMPLATE)
         for key in base_event:
-            if event.get(key) is not None and not updates.get(key):
-                base_event[key] = event[key]
-            elif updates.get(key) is not None:
-                base_event[key] = updates[key]
+            if updates.get(key) is not None:
+                base_event[key] = deepcopy(updates[key])
+            elif event.get(key) is not None:
+                base_event[key] = deepcopy(event[key])
 
         async with self.clientsession.post(
             url, json=base_event, headers=self.auth_headers
