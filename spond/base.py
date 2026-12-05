@@ -11,16 +11,14 @@ Not intended to be instantiated directly — use a subclass.
 import functools
 from abc import ABC
 from collections.abc import Callable
+from json import JSONDecodeError
 
 import aiohttp
 
 from spond import AuthenticationError
 
-# Fields from a login response that are safe to surface in an
-# `AuthenticationError` message. Anything outside this set (notably 2FA
-# challenge tokens and `phoneNumber`) is dropped to avoid leaking
-# sensitive data into application logs.
-_SAFE_LOGIN_ERROR_FIELDS = ("error", "errorKey", "errorCode", "message")
+# Only known, fixed diagnostic codes may appear in login errors.
+_SAFE_LOGIN_ERROR_CODES = ("twoFactorRequired", "outOfLoginAttempts")
 
 
 class _SpondBase(ABC):
@@ -86,16 +84,25 @@ class _SpondBase(ABC):
         Raises
         ------
         AuthenticationError
-            If the server response does not include a usable access token.
+            If login is rejected or the response does not contain a usable token.
         """
+        self.token = None
         login_url = f"{self.api_url}auth2/login"
         data = {"email": self.username, "password": self.password}
-        async with self.clientsession.post(login_url, json=data) as r:
-            login_result = await r.json()
-        self.token = self._extract_access_token(login_result)
+        async with self.clientsession.post(
+            login_url, json=data, allow_redirects=False
+        ) as r:
+            status = r.status
+            try:
+                login_result = await r.json()
+            except (aiohttp.ContentTypeError, JSONDecodeError, UnicodeDecodeError):
+                raise AuthenticationError(
+                    f"Login failed (HTTP {status}). Invalid JSON response."
+                ) from None
+        self.token = self._extract_access_token(login_result, status=status)
 
     @staticmethod
-    def _extract_access_token(login_result: dict) -> str:
+    def _extract_access_token(login_result: object, *, status: int = 200) -> str:
         """Pull the access-token string out of a `/auth2/login` response.
 
         The response shape is
@@ -105,8 +112,10 @@ class _SpondBase(ABC):
 
         Parameters
         ----------
-        login_result : dict
+        login_result : object
             Parsed JSON body from the login endpoint.
+        status : int
+            HTTP status of the login response.
 
         Returns
         -------
@@ -119,13 +128,22 @@ class _SpondBase(ABC):
             The response is malformed or doesn't carry a usable token (e.g.
             wrong credentials, account locked, 2FA required).
         """
-        access = login_result.get("accessToken")
-        if isinstance(access, dict):
-            token = access.get("token")
-            if isinstance(token, str) and token:
-                return token
-        safe = {
-            k: login_result[k] for k in _SAFE_LOGIN_ERROR_FIELDS if k in login_result
-        }
-        diagnostic = safe or "(no recognised diagnostic fields in response)"
-        raise AuthenticationError(f"Login failed. {diagnostic}")
+        if isinstance(login_result, dict):
+            if 200 <= status < 300:
+                access = login_result.get("accessToken")
+                if isinstance(access, dict):
+                    token = access.get("token")
+                    if (
+                        isinstance(token, str)
+                        and token
+                        and token.isascii()
+                        and token.isprintable()
+                        and " " not in token
+                    ):
+                        return token
+            code = login_result.get("errorKey")
+            if isinstance(code, str) and code in _SAFE_LOGIN_ERROR_CODES:
+                raise AuthenticationError(f"Login failed (HTTP {status}). {code}")
+        raise AuthenticationError(
+            f"Login failed (HTTP {status}). No usable access token."
+        )
