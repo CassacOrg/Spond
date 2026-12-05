@@ -1,0 +1,211 @@
+"""Regression tests for event updates and transaction pagination."""
+
+import asyncio
+from copy import deepcopy
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+import pytest_asyncio
+
+from spond.club import SpondClub
+from spond.spond import Spond
+
+
+def response(data, status=200):
+    context = MagicMock()
+    reply = context.__aenter__.return_value
+    reply.status = status
+    reply.ok = status < 400
+    reply.json = AsyncMock(return_value=data)
+    return context
+
+
+@pytest_asyncio.fixture
+async def client():
+    instance = Spond("test@example.invalid", "unused")
+    instance.token = "test-token"
+    try:
+        yield instance
+    finally:
+        await instance.clientsession.close()
+
+
+@pytest_asyncio.fixture
+async def club():
+    instance = SpondClub("test@example.invalid", "unused")
+    instance.token = "test-token"
+    try:
+        yield instance
+    finally:
+        await instance.clientsession.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("key", "old", "new"),
+    [
+        ("commentsDisabled", True, False),
+        ("autoAccept", True, False),
+        ("maxAccepted", 25, 0),
+        ("description", "Training", ""),
+        ("attachments", [{"id": "attachment-1"}], []),
+        ("description", "Training", None),
+    ],
+)
+async def test_event_update_preserves_explicit_values(client, monkeypatch, key, old, new):
+    get = MagicMock(return_value=response({"id": "event-1", key: old}))
+    post = MagicMock(return_value=response({"id": "event-1"}))
+    monkeypatch.setattr(client.clientsession, "get", get)
+    monkeypatch.setattr(client.clientsession, "post", post)
+
+    result = await client.update_event("event-1", {key: new})
+
+    assert result == {"id": "event-1"}
+    assert get.call_args.kwargs["params"] == {"includeComments": "true"}
+    assert post.call_args.args[0] == f"{client.api_url}sponds/event-1"
+    payload = post.call_args.kwargs["json"]
+    assert payload["id"] == "event-1"
+    assert payload[key] == (old if new is None else new)
+
+
+@pytest.mark.asyncio
+async def test_event_update_does_not_mutate_source_data(client, monkeypatch):
+    original = {"id": "event-1", "heading": "Training", "owners": [{"id": "owner-1"}]}
+    updates = {"attachments": [{"id": "attachment-1"}], "unknown": "ignored"}
+    template = deepcopy(client._EVENT_TEMPLATE)
+    get = MagicMock(return_value=response(original))
+    post = MagicMock(return_value=response({"id": "event-1"}))
+    monkeypatch.setattr(client.clientsession, "get", get)
+    monkeypatch.setattr(client.clientsession, "post", post)
+
+    await client.update_event("event-1", updates)
+    payload = post.call_args.kwargs["json"]
+    assert payload["heading"] == "Training"
+    assert "unknown" not in payload
+
+    payload["owners"][0]["id"] = "changed"
+    payload["attachments"].clear()
+    payload["location"]["address"] = "changed"
+    assert original["owners"] == [{"id": "owner-1"}]
+    assert updates["attachments"] == [{"id": "attachment-1"}]
+    assert client._EVENT_TEMPLATE == template
+
+    await client.update_event("event-1", {})
+    assert post.call_args.kwargs["json"]["location"] == template["location"]
+
+
+@pytest.mark.asyncio
+async def test_transactions_preserve_page_boundary_and_skip(club, monkeypatch):
+    rows = [{"id": f"tx-{i}"} for i in range(50)]
+    get = MagicMock(side_effect=[response(rows[:25]), response(rows[25:])])
+    monkeypatch.setattr(club.clientsession, "get", get)
+
+    assert await club.get_transactions("club-a", skip=10, max_items=26) == rows
+    assert [call.kwargs["params"] for call in get.call_args_list] == [
+        {"skip": 10},
+        {"skip": 35},
+    ]
+    for call in get.call_args_list:
+        assert call.kwargs["headers"]["X-Spond-Clubid"] == "club-a"
+
+
+@pytest.mark.asyncio
+async def test_transactions_stop_at_empty_page(club, monkeypatch):
+    rows = [{"id": f"tx-{i}"} for i in range(60)]
+    get = MagicMock(
+        side_effect=[
+            response(rows[:25]),
+            response(rows[25:50]),
+            response(rows[50:]),
+            response([]),
+        ]
+    )
+    monkeypatch.setattr(club.clientsession, "get", get)
+
+    assert await club.get_transactions("club-a") == rows
+    assert [call.kwargs["params"] for call in get.call_args_list] == [
+        None,
+        {"skip": 25},
+        {"skip": 50},
+        {"skip": 60},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_transactions_are_isolated_per_call(club, monkeypatch):
+    first = [{"id": "a-1"}]
+    second = [{"id": "b-1"}]
+    get = MagicMock(side_effect=[response(first), response(second), response(first)])
+    monkeypatch.setattr(club.clientsession, "get", get)
+
+    a = await club.get_transactions("club-a", max_items=1)
+    b = await club.get_transactions("club-b", max_items=1)
+    again = await club.get_transactions("club-a", max_items=1)
+
+    assert a == again == first
+    assert b == second
+    assert a is not again
+    assert club.transactions == first
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [401, 403, 429, 500, 503])
+async def test_transaction_failure_does_not_publish_partial_data(club, monkeypatch, status):
+    previous = [{"id": "previous"}]
+    club.transactions = previous
+    failure = response({"error": "failed"}, status)
+    get = MagicMock(side_effect=[response([{"id": "partial"}]), failure])
+    monkeypatch.setattr(club.clientsession, "get", get)
+
+    with pytest.raises(ValueError, match=str(status)):
+        await club.get_transactions("club-a")
+
+    assert club.transactions is previous
+    failure.__aenter__.return_value.json.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("data", [None, {"error": "unexpected"}, ["not an object"]])
+async def test_transactions_reject_invalid_page(club, monkeypatch, data):
+    monkeypatch.setattr(club.clientsession, "get", MagicMock(return_value=response(data)))
+
+    with pytest.raises(ValueError, match="list of transactions"):
+        await club.get_transactions("club-a")
+
+    assert club.transactions is None
+
+
+@pytest.mark.asyncio
+async def test_empty_transactions_replace_previous_result(club, monkeypatch):
+    club.transactions = [{"id": "previous"}]
+    monkeypatch.setattr(club.clientsession, "get", MagicMock(return_value=response([])))
+
+    assert await club.get_transactions("club-b") == []
+    assert club.transactions == []
+
+
+@pytest.mark.asyncio
+async def test_concurrent_transaction_calls(club, monkeypatch):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def delayed_page():
+        entered.set()
+        await release.wait()
+        return [{"id": "a-1"}]
+
+    a_page = response(None)
+    a_page.__aenter__.return_value.json = AsyncMock(side_effect=delayed_page)
+    get = MagicMock(side_effect=[a_page, response([{"id": "b-1"}])])
+    monkeypatch.setattr(club.clientsession, "get", get)
+
+    a = asyncio.create_task(club.get_transactions("club-a", max_items=1))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        b = await club.get_transactions("club-b", max_items=1)
+    finally:
+        release.set()
+        result = await a
+
+    assert result == [{"id": "a-1"}]
+    assert b == [{"id": "b-1"}]
