@@ -106,9 +106,7 @@ class SpondClub(_SpondBase):
 
         while True:
             params = None if skip is None else {"skip": skip}
-            async with self.clientsession.get(
-                url, headers=headers, params=params
-            ) as r:
+            async with self.clientsession.get(url, headers=headers, params=params) as r:
                 if r.status != 200:
                     raise ValueError(
                         f"Transaction request failed with status {r.status}"
