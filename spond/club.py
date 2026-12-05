@@ -84,8 +84,7 @@ class SpondClub(_SpondBase):
             of the Spond Club web UI.
         skip : int, optional
             Pagination cursor (number of records to skip). Normally left as
-            `None`; the method increments it itself on recursive calls. Only
-            override if you know what you're doing.
+            `None`; the method advances it between requests.
         max_items : int, optional
             Stop fetching once at least this many transactions are
             accumulated. Defaults to 100. The final list may be slightly
@@ -96,6 +95,10 @@ class SpondClub(_SpondBase):
         list[JSONDict]
             Transactions retrieved by this call. Empty list if the club has
             no transactions.
+        Raises
+        ------
+        ValueError
+            A page returned a non-200 status or an unexpected JSON shape.
         """
         transactions: list[JSONDict] = []
         url = f"{self.api_url}transactions"
@@ -107,7 +110,9 @@ class SpondClub(_SpondBase):
                 url, headers=headers, params=params
             ) as r:
                 if r.status != 200:
-                    raise ValueError(f"Transaction request failed with status {r.status}")
+                    raise ValueError(
+                        f"Transaction request failed with status {r.status}"
+                    )
                 page = await r.json()
 
             if not isinstance(page, list) or any(
