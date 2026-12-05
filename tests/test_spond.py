@@ -20,17 +20,6 @@ MOCK_TOKEN = "MOCK_TOKEN"
 MOCK_PAYLOAD = {"accepted": "false", "declineMessage": "sick cannot make it"}
 
 
-# Mock the `require_authentication` decorator to bypass authentication
-def mock_require_authentication(func):
-    async def wrapper(*args, **kwargs):
-        return await func(*args, **kwargs)
-
-    return wrapper
-
-
-_SpondBase.require_authentication = mock_require_authentication(Spond.get_event)
-
-
 @pytest.fixture
 def mock_token() -> str:
     return MOCK_TOKEN
