@@ -156,7 +156,19 @@ Optional parameter allows more events to be returned.
 
 ### send_message(text, user=None, group_uid=None, chat_id=None)
 Send a message with content `text`.
-Either specify an existing `chat_id`, or both `user` and `group_uid` for a new chat.
+An existing `chat_id` takes precedence and skips recipient lookup.
+For a new chat, supply both `user` and `group_uid`. Only members and guardians
+in that group are considered. Use a profile ID or member ID when possible.
+Exact email and full name matches also work.
+
+Unlike `get_person()`, which returns the first match across groups, a new chat
+requires one distinct profile. Multiple entries for the same guardian profile
+count once. A missing group or recipient raises `KeyError`. Ambiguous matches
+raise `ValueError` and a missing profile ID raises `InvalidResponseError`.
+These checks happen before chat login or message submission.
+
+The lookup uses the client's cached groups. Call `await client.get_groups()`
+first if membership may have changed.
 
 ### get_event_attendance_xlsx()
 Get Excel attendance report for a single event, available via the web client.

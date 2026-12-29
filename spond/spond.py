@@ -18,6 +18,7 @@ from ._http import read_list, read_object, request
 from .base import _SharedLogin, _SpondBase
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from datetime import datetime
 
 
@@ -236,14 +237,30 @@ class Spond(_SpondBase):
         if not self.groups:
             await self.get_groups()
         for group in self.groups or []:
-            for member in group["members"]:
-                if self._match_person(member, user):
-                    return member
-                if "guardians" in member:
-                    for guardian in member["guardians"]:
-                        if self._match_person(guardian, user):
-                            return guardian
+            for person in self._group_people(group):
+                if self._match_person(person, user):
+                    return person
         raise KeyError("Person not found.")
+
+    @staticmethod
+    def _group_people(group: JSONDict) -> Iterator[JSONDict]:
+        """Visit each member followed by their guardians in response order."""
+        members = group.get("members")
+        if not isinstance(members, list):
+            raise InvalidResponseError("Invalid group member list.")
+        for member in members:
+            if not isinstance(member, dict):
+                raise InvalidResponseError("Invalid group member.")
+            yield member
+            guardians = member.get("guardians")
+            if guardians is None:
+                continue
+            if not isinstance(guardians, list):
+                raise InvalidResponseError("Invalid guardian list.")
+            for guardian in guardians:
+                if not isinstance(guardian, dict):
+                    raise InvalidResponseError("Invalid guardian.")
+                yield guardian
 
     @staticmethod
     def _match_person(person: JSONDict, match_str: str) -> bool:
@@ -264,12 +281,48 @@ class Spond(_SpondBase):
         bool
             True on first matching identifier; False otherwise.
         """
+        if not isinstance(match_str, str) or not match_str.strip():
+            return False
+        profile = person.get("profile")
+        first = person.get("firstName")
+        last = person.get("lastName")
         return (
-            person["id"] == match_str
-            or ("email" in person and person["email"]) == match_str
-            or person["firstName"] + " " + person["lastName"] == match_str
-            or ("profile" in person and person["profile"]["id"] == match_str)
+            person.get("id") == match_str
+            or person.get("email") == match_str
+            or (isinstance(profile, dict) and profile.get("id") == match_str)
+            or (
+                isinstance(first, str)
+                and isinstance(last, str)
+                and first + " " + last == match_str
+            )
         )
+
+    async def _chat_recipient(self, user: str, group_uid: str) -> str:
+        """Resolve one distinct profile in the requested group before sending."""
+        if not all(isinstance(key, str) and key.strip() for key in (user, group_uid)):
+            raise ValueError("A recipient and group identifier are required.")
+        if not self.groups:
+            await self.get_groups()
+        groups = [g for g in self.groups or [] if g.get("id") == group_uid]
+        if not groups:
+            raise KeyError("Group not found.")
+        if len(groups) != 1:
+            raise InvalidResponseError("Duplicate group identifier.")
+
+        recipient = None
+        for person in self._group_people(groups[0]):
+            if not self._match_person(person, user):
+                continue
+            profile = person.get("profile")
+            uid = profile.get("id") if isinstance(profile, dict) else None
+            if not isinstance(uid, str) or not uid.strip():
+                raise InvalidResponseError("Missing recipient profile identifier.")
+            if recipient is not None and recipient != uid:
+                raise ValueError("Ambiguous chat recipient. Specify a unique ID.")
+            recipient = uid
+        if recipient is None:
+            raise KeyError("Recipient not found in group.")
+        return recipient
 
     @_SpondBase.require_authentication
     async def get_posts(
@@ -391,8 +444,8 @@ class Spond(_SpondBase):
           group context are inferred from the existing thread). `user` and
           `group_uid` are ignored.
         - **Start a new chat**: pass both `user` (the recipient) and
-          `group_uid` (the group context the chat belongs to). The user is
-          resolved via `get_person()` to find the underlying profile id.
+          `group_uid` (the group context the chat belongs to). The identifier
+          must resolve to one distinct profile within that group.
 
         Parameters
         ----------
@@ -417,12 +470,10 @@ class Spond(_SpondBase):
         Raises
         ------
         ValueError
-            Neither `chat_id` nor both of `user`/`group_uid` were supplied —
-            the call has no way to identify the target chat.
+            Missing or ambiguous recipient, missing group identifier, or
+            unusable membership data.
         KeyError
-            `user` was given but doesn't match any member or guardian in any
-            of the authenticated user's groups (propagated from
-            `get_person`).
+            The group or recipient was not found in the selected scope.
         """
         if chat_id is not None:
             return await self._continue_chat(chat_id, text)
@@ -432,8 +483,7 @@ class Spond(_SpondBase):
                 "chat) or both user and group_uid (to start a new one)."
             )
 
-        user_obj = await self.get_person(user)
-        user_uid = user_obj["profile"]["id"]
+        user_uid = await self._chat_recipient(user, group_uid)
         data = {
             "text": text,
             "type": "TEXT",
