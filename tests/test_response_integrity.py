@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 import pytest_asyncio
 
+from spond import InvalidResponseError
 from spond.club import SpondClub
 from spond.spond import Spond
 
@@ -217,3 +218,88 @@ async def test_concurrent_transaction_calls(club, monkeypatch):
 
     assert result == [{"id": "a-1"}]
     assert b == [{"id": "b-1"}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bad_row",
+    [
+        {},
+        {"id": None},
+        {"id": ""},
+        {"id": "  "},
+        {"id": True},
+        {"id": False},
+        {"id": 1.5},
+        {"id": []},
+        {"id": {}},
+    ],
+)
+async def test_invalid_transaction_id_stops_pagination(club, monkeypatch, bad_row):
+    previous = [{"id": "previous"}]
+    club.transactions = previous
+    get = MagicMock(side_effect=[response([{"id": 0}]), response([bad_row])])
+    monkeypatch.setattr(club.clientsession, "get", get)
+    with pytest.raises(InvalidResponseError, match="Invalid transaction identifier"):
+        await club.get_transactions("club-a")
+    assert club.transactions is previous
+    assert get.call_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("uid", ["PRIVATE-id", 0, 42])
+async def test_duplicate_in_first_page_is_not_retried(club, monkeypatch, uid):
+    club.max_read_retries = 3
+    rows = [{"id": uid, "name": "PRIVATE-name"}, {"id": uid}]
+    get = MagicMock(side_effect=[response(rows)])
+    monkeypatch.setattr(club.clientsession, "get", get)
+    with pytest.raises(InvalidResponseError, match="Duplicate") as error:
+        await club.get_transactions("PRIVATE-club", max_items=1)
+    assert "PRIVATE" not in str(error.value)
+    assert club.transactions is None
+    get.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_overlap_at_end_of_last_page_rejects_whole_result(club, monkeypatch):
+    previous = [{"id": "previous"}]
+    club.transactions = previous
+    rows = [{"id": f"tx-{i}"} for i in range(50)]
+    rows[-1] = {**rows[0], "paymentName": "changed"}
+    get = MagicMock(side_effect=[response(rows[:25]), response(rows[25:])])
+    monkeypatch.setattr(club.clientsession, "get", get)
+    with pytest.raises(InvalidResponseError, match="Duplicate"):
+        await club.get_transactions("club-a", skip=7, max_items=26)
+    assert [item.kwargs["params"]["skip"] for item in get.call_args_list] == [7, 32]
+    assert club.transactions is previous
+    assert previous == [{"id": "previous"}]
+
+
+@pytest.mark.asyncio
+async def test_nonadjacent_duplicate_and_fresh_call(club, monkeypatch):
+    first = [{"id": 1}]
+    second = [{"id": 2}]
+    get = MagicMock(
+        side_effect=[
+            response(first),
+            response(second),
+            response(first),
+            response(first),
+        ]
+    )
+    monkeypatch.setattr(club.clientsession, "get", get)
+    with pytest.raises(InvalidResponseError, match="Duplicate"):
+        await club.get_transactions("club-a")
+    assert await club.get_transactions("club-a", max_items=1) == first
+    assert get.call_count == 4
+
+
+@pytest.mark.asyncio
+async def test_distinct_transaction_ids_keep_order_and_values(club, monkeypatch):
+    rows = [{"id": uid, "paymentName": "same"} for uid in (1, "1", "01", "A", "a")]
+    original = deepcopy(rows)
+    get = MagicMock(side_effect=[response(rows), response(rows)])
+    monkeypatch.setattr(club.clientsession, "get", get)
+    for club_id in ("club-a", "club-b"):
+        assert await club.get_transactions(club_id, max_items=1) == original
+    assert rows == original

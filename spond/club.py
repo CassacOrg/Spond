@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar
 
-from . import SpondHTTPError
+from . import InvalidResponseError, SpondHTTPError
 from ._http import ReadRetries, read_list
 from .base import _SpondBase
 
@@ -73,9 +73,10 @@ class SpondClub(_SpondBase):
         Each call fetches its own result. `self.transactions` holds the last
         successful result, regardless of club. Failed calls do not replace it.
 
-        Each transaction dict typically includes at least `id`, `paidAt`,
-        `paymentName`, and `paidByName`. See `examples/transactions.py` for
-        a usage example.
+        Every row must have an integer or nonblank string `id` unique within
+        this call. Overlapping pages can indicate that offsets have shifted.
+        Check the full page, including rows beyond the requested threshold.
+        See `examples/transactions.py` for a usage example.
 
         Parameters
         ----------
@@ -100,8 +101,11 @@ class SpondClub(_SpondBase):
         ------
         ValueError
             A page returned a non-200 status or an unexpected JSON shape.
+        InvalidResponseError
+            A transaction ID is missing, invalid or repeated.
         """
         transactions: list[JSONDict] = []
+        seen_ids: set[str | int] = set()
         url = f"{self.api_url}transactions"
         generation = self._login_generation
         retries = ReadRetries(self.max_read_retries)
@@ -125,6 +129,14 @@ class SpondClub(_SpondBase):
 
             if not page:
                 break
+
+            for row in page:
+                uid = row.get("id")
+                if type(uid) is not int and not (isinstance(uid, str) and uid.strip()):
+                    raise InvalidResponseError("Invalid transaction identifier.")
+                if uid in seen_ids:
+                    raise InvalidResponseError("Duplicate transaction identifier.")
+                seen_ids.add(uid)
 
             transactions.extend(page)
             if len(transactions) >= max_items:
