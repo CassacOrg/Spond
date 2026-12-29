@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from spond import AuthenticationError, UnauthorizedError
+from spond import AuthenticationError, SpondHTTPError, UnauthorizedError
 from spond.club import SpondClub
 from spond.spond import Spond
 
@@ -170,3 +170,128 @@ async def test_chat_401_does_not_replay_or_clear_bearer():
             await client.send_message("test", chat_id="thread")
         client.clientsession.post.assert_called_once()
         assert client.token == "old"
+        assert client._auth is client._chat_url is None
+
+
+def chat_login():
+    return reply(200, {"url": "https://chat.invalid", "auth": "chat-token"})
+
+
+def hold_response(context):
+    started = asyncio.Event()
+    release = asyncio.Event()
+    response = context.__aenter__.return_value
+
+    async def wait():
+        started.set()
+        await release.wait()
+        return response
+
+    context.__aenter__.side_effect = wait
+    return started, release
+
+
+async def test_concurrent_chat_read_and_send_share_login():
+    async with Spond("test@example.invalid", "unused") as client:
+        setup_client(client, reply(200, []))
+        post = client.clientsession.post
+        post.side_effect = [chat_login(), reply(200, {"id": "sent"})]
+        result = await asyncio.gather(
+            client.get_messages(), client.send_message("hello", chat_id="thread")
+        )
+        assert result == [[], {"id": "sent"}]
+        assert [item.args[0] for item in post.call_args_list] == [
+            f"{client.api_url}chat",
+            "https://chat.invalid/messages",
+        ]
+        assert post.call_args.kwargs["headers"] == {"auth": "chat-token"}
+
+
+async def test_failed_chat_login_is_shared_and_next_call_can_recover():
+    async with Spond("test@example.invalid", "unused") as client:
+        setup_client(client, reply(200, []))
+        post = client.clientsession.post
+        post.side_effect = [reply(503), chat_login()]
+        failures = await asyncio.gather(
+            client.get_messages(),
+            client.send_message("hello", chat_id="thread"),
+            return_exceptions=True,
+        )
+        assert all(isinstance(error, SpondHTTPError) for error in failures)
+        post.assert_called_once()
+        client.clientsession.get.assert_not_called()
+        assert client.token == "old"
+        assert await client.get_messages() == []
+        assert post.call_count == 2
+
+
+async def test_cancel_one_chat_waiter_leaves_other_read_running():
+    async with Spond("test@example.invalid", "unused") as client:
+        setup_client(client, reply(200, []))
+        login = chat_login()
+        started, release = hold_response(login)
+        client.clientsession.post.return_value = login
+        sender = asyncio.create_task(client.send_message("hello", chat_id="thread"))
+        reader = asyncio.create_task(client.get_messages())
+        await asyncio.wait_for(started.wait(), 2)
+        sender.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await sender
+        release.set()
+        assert await asyncio.wait_for(reader, 2) == []
+        client.clientsession.post.assert_called_once()
+
+
+@pytest.mark.parametrize("close", [False, True])
+async def test_cancel_last_chat_waiter_or_close_cleans_up(close):
+    async with Spond("test@example.invalid", "unused") as client:
+        setup_client(client)
+        login = chat_login()
+        started, _ = hold_response(login)
+        client.clientsession.post.return_value = login
+        reader = asyncio.create_task(client.get_messages())
+        await asyncio.wait_for(started.wait(), 2)
+        if close:
+            await client.close()
+        else:
+            reader.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(reader, 2)
+        assert client._chat_login.task is None
+        assert client._auth is client._chat_url is None
+        assert client.closed is close
+        client.clientsession.get.assert_not_called()
+
+
+async def test_late_chat_rejection_cannot_clear_reissued_token():
+    async with Spond("test@example.invalid", "unused") as client:
+        late = reply(401)
+        started, release = hold_response(late)
+        setup_client(client, late, reply(401), reply(200, []), reply(200, []))
+        client.clientsession.post.return_value = chat_login()
+        client.messages = [{"id": "previous"}]
+        pending = asyncio.create_task(client.get_messages())
+        await asyncio.wait_for(started.wait(), 2)
+        try:
+            with pytest.raises(UnauthorizedError):
+                await client.get_messages()
+            assert client.messages == [{"id": "previous"}]
+            assert await client.get_messages() == []
+        finally:
+            release.set()
+        with pytest.raises(UnauthorizedError):
+            await pending
+        assert await client.get_messages() == []
+        assert client.clientsession.post.call_count == 2
+        assert client.clientsession.get.call_count == 4
+        assert client.token == "old"
+
+
+async def test_chat_forbidden_does_not_discard_session():
+    async with Spond("test@example.invalid", "unused") as client:
+        setup_client(client, reply(403), reply(200, []))
+        client.clientsession.post.return_value = chat_login()
+        with pytest.raises(SpondHTTPError, match="403"):
+            await client.get_messages()
+        assert await client.get_messages() == []
+        client.clientsession.post.assert_called_once()

@@ -30,6 +30,40 @@ from spond._http import (
 _SAFE_LOGIN_ERROR_CODES = ("twoFactorRequired", "outOfLoginAttempts")
 
 
+class _SharedLogin:
+    """Share one in-flight handshake until its last waiter leaves."""
+
+    def __init__(self) -> None:
+        self.task: asyncio.Task[None] | None = None
+        self.waiters = 0
+
+    async def cancel(self) -> None:
+        task = self.task
+        if task and not task.done() and task is not asyncio.current_task():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def run(self, login: Callable) -> None:
+        task = self.task
+        if task is None or task.done():
+            task = asyncio.create_task(login())
+            self.task = task
+            self.waiters = 0
+
+        self.waiters += 1
+        try:
+            await asyncio.shield(task)
+        finally:
+            # A retry may already have started after a transport failure.
+            if self.task is task:
+                self.waiters -= 1
+                if not self.waiters:
+                    self.task = None
+                    if not task.done():
+                        task.cancel()
+                        await asyncio.gather(task, return_exceptions=True)
+
+
 class _SpondBase(ABC):
     """Abstract base for Spond API clients.
 
@@ -57,8 +91,7 @@ class _SpondBase(ABC):
         self.api_url = api_url
         self.clientsession = aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar())
         self.token = None
-        self._login_task: asyncio.Task[None] | None = None
-        self._login_waiters = 0
+        self._bearer_login = _SharedLogin()
         self._login_generation = 0
         self.reauthenticate_on_401 = False
         self._request_timeout: float | None = None
@@ -101,15 +134,8 @@ class _SpondBase(ABC):
         Safe to call repeatedly, including after a rejected automatic login.
         Finish other API requests before closing the client.
         """
-        task = self._login_task
         try:
-            if (
-                task is not None
-                and not task.done()
-                and task is not asyncio.current_task()
-            ):
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
+            await self._bearer_login.cancel()
         finally:
             if not self.closed:
                 await self.clientsession.close()
@@ -201,30 +227,14 @@ class _SpondBase(ABC):
                 raise UnauthorizedError("Access token rejected (HTTP 401).")
             can_retry = False
             if not self.token:
-                if not current and (not self._login_task or self._login_task.done()):
+                task = self._bearer_login.task
+                if not current and (not task or task.done()):
                     raise UnauthorizedError("Access token rejected (HTTP 401).")
                 await self._ensure_login()
 
     async def _ensure_login(self) -> None:
         """Wait for the shared login without cancelling another caller's work."""
-        task = self._login_task
-        if task is None or task.done():
-            task = asyncio.create_task(self._lazy_login())
-            self._login_task = task
-            self._login_waiters = 0
-
-        self._login_waiters += 1
-        try:
-            await asyncio.shield(task)
-        finally:
-            # A retry may already have started after a transport failure.
-            if self._login_task is task:
-                self._login_waiters -= 1
-                if not self._login_waiters:
-                    self._login_task = None
-                    if not task.done():
-                        task.cancel()
-                        await asyncio.gather(task, return_exceptions=True)
+        await self._bearer_login.run(self._lazy_login)
 
     async def _lazy_login(self) -> None:
         """Share authentication and session cleanup across concurrent callers."""
