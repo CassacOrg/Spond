@@ -33,14 +33,25 @@ password = 'Pa55worD'
 group_id = 'C9DC791FFE63D7914D6952BE10D97B46'  # fake 
 
 async def main():
-    s = spond.Spond(username=username, password=password)
-    group = await s.get_group(group_id)
-    print(group['name'])
-    await s.clientsession.close()
+    async with spond.Spond(username=username, password=password) as s:
+        group = await s.get_group(group_id)
+        print(group['name'])
 
 asyncio.run(main())
 
 ```
+
+### Client lifetime
+
+Both `Spond` and `SpondClub` open an HTTP session when constructed. Use
+`async with` inside the running event loop to close it on normal exit,
+exceptions and cancellation. Entering the context does not log in.
+
+For a long-lived client, finish requests before shutdown and call
+`await client.close()` in a `finally` block. Closing stops a pending shared
+login and cancels its waiting calls. Repeated closes are safe. Existing code
+using `await client.clientsession.close()` still works. Check `client.closed`
+to inspect the session state and create a new client after closing.
 
 ## Key methods
 
