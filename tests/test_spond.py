@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from json import JSONDecodeError
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, patch
 
+import aiohttp
 import pytest
 
 from spond import AuthenticationError
@@ -509,6 +511,15 @@ class TestLogin:
             {"accessToken": {}},
             {"accessToken": {"token": ""}},
             {"accessToken": {"token": None}},
+            {"accessToken": {"token": " "}},
+            {"accessToken": {"token": "abc\n"}},
+            {"accessToken": {"token": "abc\x7f"}},
+            {"accessToken": {"token": "abc def"}},
+            {"accessToken": {"token": "å"}},
+            None,
+            [],
+            "unexpected",
+            123,
         ],
     )
     def test_extract_access_token__bad_shape_raises(self, login_result) -> None:
@@ -518,12 +529,14 @@ class TestLogin:
     def test_extract_access_token__error_message_drops_sensitive_fields(
         self,
     ) -> None:
-        """The exception message must not leak unwhitelisted fields from the
-        login response (e.g. a 2FA challenge `token` or `phoneNumber`)."""
+        """Do not include response fields or arbitrary diagnostic values."""
         login_result = {
             "token": "TWO_FA_CHALLENGE_TOKEN_VALUE",
             "phoneNumber": "****12",
             "errorKey": "twoFactorRequired",
+            "error": "SYNTHETIC_SECRET",
+            "errorCode": {"token": "SYNTHETIC_SECRET"},
+            "message": "SYNTHETIC_SECRET",
         }
         with pytest.raises(AuthenticationError) as exc_info:
             _SpondBase._extract_access_token(login_result)
@@ -531,7 +544,16 @@ class TestLogin:
         message = str(exc_info.value)
         assert "TWO_FA_CHALLENGE_TOKEN_VALUE" not in message
         assert "phoneNumber" not in message
-        assert "twoFactorRequired" in message  # whitelisted field surfaces
+        assert "SYNTHETIC_SECRET" not in message
+        assert "twoFactorRequired" in message
+
+    @pytest.mark.parametrize(
+        "code", ["SYNTHETIC_SECRET", {"token": "SYNTHETIC_SECRET"}]
+    )
+    def test_extract_access_token__unknown_diagnostic_is_omitted(self, code) -> None:
+        with pytest.raises(AuthenticationError) as exc_info:
+            _SpondBase._extract_access_token({"errorKey": code})
+        assert "SYNTHETIC_SECRET" not in str(exc_info.value)
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
@@ -541,30 +563,80 @@ class TestLogin:
             "refreshToken": {"token": "REF", "expiration": "2026-08-11T12:00:00Z"},
             "passwordToken": {"token": "PWD", "expiration": "2026-05-13T13:00:00Z"},
         }
-        mock_post.return_value.__aenter__.return_value.json = AsyncMock(
-            return_value=mock_response
-        )
+        response = mock_post.return_value.__aenter__.return_value
+        response.status = 200
+        response.json = AsyncMock(return_value=mock_response)
 
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        await s.login()
+        try:
+            await s.login()
+        finally:
+            await s.clientsession.close()
 
         mock_post.assert_called_once_with(
             "https://api.spond.com/core/v1/auth2/login",
             json={"email": MOCK_USERNAME, "password": MOCK_PASSWORD},
+            allow_redirects=False,
         )
         assert s.token == "ABC"
 
     @pytest.mark.asyncio
     @patch("aiohttp.ClientSession.post")
     async def test_login__error_response_raises(self, mock_post) -> None:
-        mock_post.return_value.__aenter__.return_value.json = AsyncMock(
-            return_value={"error": "Invalid credentials"}
-        )
+        response = mock_post.return_value.__aenter__.return_value
+        response.status = 401
+        response.json = AsyncMock(return_value={"error": "Invalid credentials"})
 
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
-        with pytest.raises(AuthenticationError):
-            await s.login()
-        assert s.token is None
+        try:
+            with pytest.raises(AuthenticationError, match="401"):
+                await s.login()
+            assert s.token is None
+        finally:
+            await s.clientsession.close()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", [301, 307, 401, 429, 500])
+    @patch("aiohttp.ClientSession.post")
+    async def test_login__rejects_token_on_failed_status(
+        self, mock_post, status
+    ) -> None:
+        response = mock_post.return_value.__aenter__.return_value
+        response.status = status
+        response.json = AsyncMock(return_value={"accessToken": {"token": "ABC"}})
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        s.token = "old-token"
+        try:
+            with pytest.raises(AuthenticationError, match=str(status)):
+                await s.login()
+            assert s.token is None
+        finally:
+            await s.clientsession.close()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "error",
+        [
+            JSONDecodeError("Invalid JSON", "SYNTHETIC_SECRET", 0),
+            UnicodeDecodeError("utf-8", b"\xff", 0, 1, "Invalid UTF-8"),
+            aiohttp.ContentTypeError(None, ()),
+        ],
+    )
+    @patch("aiohttp.ClientSession.post")
+    async def test_login__invalid_json_raises_authentication_error(
+        self, mock_post, error
+    ) -> None:
+        response = mock_post.return_value.__aenter__.return_value
+        response.status = 502
+        response.json = AsyncMock(side_effect=error)
+        s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
+        try:
+            with pytest.raises(AuthenticationError, match="502") as exc_info:
+                await s.login()
+            assert "SYNTHETIC_SECRET" not in str(exc_info.value)
+            assert s.token is None
+        finally:
+            await s.clientsession.close()
 
 
 class TestRequireAuthenticationDecorator:
