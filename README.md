@@ -148,6 +148,13 @@ Retrieve up to 100 events by default. Use `max_events` to change the limit.
 Other filters include `group_id`, `subgroup_id`, `include_scheduled` and
 `include_hidden`.
 
+For `get_events()` and `get_posts()`, omit `group_id` or pass `None` to
+request a list without a group filter. The same rule applies to
+`subgroup_id` on events. Supply a nonblank string to filter the request.
+Empty strings previously dropped the filter silently. Blank strings and
+non-string IDs now raise `ValueError` before login or any request, leaving
+the previous result intact.
+
 The four time filters (`min_start`, `max_start`, `min_end`, `max_end`) accept
 Python dates and datetimes. Use timezone-aware datetimes for local times.
 The client converts them to UTC and truncates fractional seconds to
@@ -213,7 +220,8 @@ Get Excel attendance report for a single event, available via the web client.
 Change a member's response for an event (e.g. accept/decline)
 
 ### get_posts()
-Retrieve posts from group walls.
+Retrieve posts from group walls. Use `group_id` to select a group, following
+the same rules as `get_events()`.
 
 ### get_profile()
 Retrieve information connected to the user's account.
