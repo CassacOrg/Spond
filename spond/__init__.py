@@ -28,3 +28,11 @@ class AuthenticationError(Exception):
     """
 
     pass
+
+
+class UnauthorizedError(AuthenticationError, ValueError):
+    """A protected request returned HTTP 401.
+
+    Also a ValueError for callers that handle HTTP status errors that way.
+    The rejected response body is never included in this error.
+    """

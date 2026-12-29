@@ -210,6 +210,7 @@ class TestEventMethods:
                 "Authorization": f"Bearer {mock_token}",
             },
             json=mock_payload,
+            allow_redirects=False,
         )
         assert response == mock_response_data
 
@@ -287,7 +288,7 @@ class TestSendMessage:
     """Tests for `Spond.send_message()` — covers the fixes in #238."""
 
     @pytest.mark.asyncio
-    @patch("aiohttp.ClientSession.post", new_callable=AsyncMock)
+    @patch("aiohttp.ClientSession.post")
     async def test_send_message__continues_chat_when_chat_id_given(
         self, mock_post, mock_token, s
     ) -> None:
@@ -298,15 +299,16 @@ class TestSendMessage:
         s._chat_url = "https://chat.example.invalid"
 
         api_response = {"ok": True, "messageId": "MID1"}
-        # _continue_chat does `r = await session.post(...)` (no `async with`),
-        # so the post mock must be AsyncMock and r.json must be AsyncMock too.
-        mock_post.return_value.json = AsyncMock(return_value=api_response)
+        response = mock_post.return_value.__aenter__.return_value
+        response.status = 200
+        response.json = AsyncMock(return_value=api_response)
 
         result = await s.send_message(text="hello", chat_id="CHAT1")
 
         assert result == api_response  # was a coroutine before the fix
         mock_post.assert_called_once()
         _, kwargs = mock_post.call_args
+        assert kwargs["allow_redirects"] is False
         assert kwargs["json"] == {"chatId": "CHAT1", "text": "hello", "type": "TEXT"}
 
     @pytest.mark.asyncio

@@ -53,6 +53,27 @@ login and cancels its waiting calls. Repeated closes are safe. Existing code
 using `await client.clientsession.close()` still works. Check `client.closed`
 to inspect the session state and create a new client after closing.
 
+### Rejected access tokens
+
+A direct HTTP 401 on a bearer request invalidates the rejected token.
+By default the SDK raises `spond.UnauthorizedError` immediately. A later
+authenticated call can log in lazily as usual. This exception is both
+an `AuthenticationError` and a `ValueError`. A 403 does not trigger login.
+
+To allow one automatic retry of a read, set
+`client.reauthenticate_on_401 = True` on either client. This can send the
+stored credentials to the normal login endpoint again. Concurrent callers
+share the login. A second 401 stops the read. Transaction pagination retries
+only the current page, with one retry budget for the entire call.
+
+Only direct bearer GETs qualify. The SDK never replays POSTs, PUTs or
+chat messages for authentication and refuses redirects on writes.
+A preliminary read in an event update can retry before the first write.
+Check the outcome of an interrupted write before manually repeating it.
+
+This policy responds to server rejections. It does not infer token expiry
+from the client clock or use a refresh-token endpoint.
+
 ## Key methods
 
 ### get_groups()
