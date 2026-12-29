@@ -44,17 +44,16 @@ def _check_status(response: aiohttp.ClientResponse) -> None:
         return
     if status in (408, 429, 500, 502, 503, 504):
         headers = response.headers
-        raw = headers["Retry-After"] if "Retry-After" in headers else None
-        if (
-            raw is not None
-            and hasattr(headers, "getall")
-            and len(headers.getall("Retry-After")) != 1
-        ):
-            raise SpondHTTPError(status)
-        delay = _retry_after(raw) if raw is not None else None
-        if not response.history and (raw is None or delay is not None):
-            raise TransientHTTPError(status, delay)
-        raise SpondHTTPError(status, delay)
+        delay = None
+        if "Retry-After" in headers:
+            if hasattr(headers, "getall") and len(headers.getall("Retry-After")) != 1:
+                raise SpondHTTPError(status)
+            delay = _retry_after(headers["Retry-After"])
+            if delay is None:
+                raise SpondHTTPError(status)
+        if response.history:
+            raise SpondHTTPError(status, delay)
+        raise TransientHTTPError(status, delay)
     raise SpondHTTPError(status)
 
 
