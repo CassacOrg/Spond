@@ -101,11 +101,17 @@ class SpondClub(_SpondBase):
         """
         transactions: list[JSONDict] = []
         url = f"{self.api_url}transactions"
-        headers = {**self.auth_headers, "X-Spond-Clubid": club_id}
+        generation = self._login_generation
 
         while True:
             params = None if skip is None else {"skip": skip}
-            async with self.clientsession.get(url, headers=headers, params=params) as r:
+            async with self._bearer_request(
+                "get",
+                url,
+                extra_headers={"X-Spond-Clubid": club_id},
+                params=params,
+                retry=generation == self._login_generation,
+            ) as r:
                 if r.status != 200:
                     raise ValueError(
                         f"Transaction request failed with status {r.status}"

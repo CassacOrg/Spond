@@ -12,12 +12,13 @@ import asyncio
 import functools
 from abc import ABC
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from json import JSONDecodeError
 from typing import Self
 
 import aiohttp
 
-from spond import AuthenticationError
+from spond import AuthenticationError, UnauthorizedError
 
 # Only known, fixed diagnostic codes may appear in login errors.
 _SAFE_LOGIN_ERROR_CODES = ("twoFactorRequired", "outOfLoginAttempts")
@@ -52,6 +53,8 @@ class _SpondBase(ABC):
         self.token = None
         self._login_task: asyncio.Task[None] | None = None
         self._login_waiters = 0
+        self._login_generation = 0
+        self.reauthenticate_on_401 = False
 
     @property
     def closed(self) -> bool:
@@ -112,6 +115,45 @@ class _SpondBase(ABC):
 
         return wrapper
 
+    @asynccontextmanager
+    async def _bearer_request(
+        self, method, url, *, extra_headers=None, retry=True, **kwargs
+    ):
+        """Retry only a direct bearer GET, never a whole SDK operation."""
+        if method != "get":
+            kwargs["allow_redirects"] = False
+        can_retry = method == "get" and retry and self.reauthenticate_on_401
+        request = getattr(self.clientsession, method)
+        while True:
+            token = self.token
+            generation = self._login_generation
+            if not token:
+                raise UnauthorizedError("No usable access token (HTTP 401).")
+            headers = {**(extra_headers or {}), **self.auth_headers}
+            async with request(url, headers=headers, **kwargs) as response:
+                if response.status == 403:
+                    raise ValueError("Access denied (HTTP 403).")
+                if method != "get" and response.status in (301, 302, 303, 307, 308):
+                    raise ValueError("Refusing to redirect a write request.")
+                if response.status != 401:
+                    yield response
+                    return
+                if response.history:
+                    raise UnauthorizedError("Redirect target returned HTTP 401.")
+
+            # Release the response before login, even with a one-slot connector.
+            # A late rejection must not invalidate a more recent login.
+            current = generation == self._login_generation
+            if current and self.token == token:
+                self.token = None
+            if not can_retry or self.closed:
+                raise UnauthorizedError("Access token rejected (HTTP 401).")
+            can_retry = False
+            if not self.token:
+                if not current and (not self._login_task or self._login_task.done()):
+                    raise UnauthorizedError("Access token rejected (HTTP 401).")
+                await self._ensure_login()
+
     async def _ensure_login(self) -> None:
         """Wait for the shared login without cancelling another caller's work."""
         task = self._login_task
@@ -151,6 +193,7 @@ class _SpondBase(ABC):
         AuthenticationError
             If login is rejected or the response does not contain a usable token.
         """
+        self._login_generation += 1
         self.token = None
         login_url = f"{self.api_url}auth2/login"
         data = {"email": self.username, "password": self.password}
