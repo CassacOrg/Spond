@@ -13,8 +13,8 @@ from copy import deepcopy
 from typing import TYPE_CHECKING, ClassVar
 
 from . import InvalidResponseError, JSONDict, SpondHTTPError, UnauthorizedError
-from ._http import read_list, read_object, request
 from ._event_template import _EVENT_TEMPLATE
+from ._http import read_list, read_object, request
 from .base import _SpondBase
 
 if TYPE_CHECKING:
