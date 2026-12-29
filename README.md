@@ -74,6 +74,18 @@ Check the outcome of an interrupted write before manually repeating it.
 This policy responds to server rejections. It does not infer token expiry
 from the client clock or use a refresh-token endpoint.
 
+### Chat sessions
+
+Concurrent reads and sends on one client share a single chat login.
+Each caller still makes its own request. Cancelling one waiter leaves
+the login running for the others. Closing the client cancels it.
+
+If the chat server returns HTTP 401, the SDK discards the rejected chat
+session and raises `UnauthorizedError`. The bearer token and the last
+successful message list are preserved. The next explicit chat call can
+establish a fresh session. A delayed rejection from the old session cannot
+clear the new one. The SDK never automatically resends a message.
+
 ### Timeouts and bounded read retries
 
 Both clients keep the session timeout and perform zero extra transient

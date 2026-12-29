@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, ClassVar
 from . import InvalidResponseError, JSONDict, SpondHTTPError, UnauthorizedError
 from ._event_template import _EVENT_TEMPLATE
 from ._http import read_list, read_object, request
-from .base import _SpondBase
+from .base import _SharedLogin, _SpondBase
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -85,6 +85,8 @@ class Spond(_SpondBase):
             currently fail — Spond's TOTP flow is not yet supported.
         """
         super().__init__(username, password, self._API_BASE_URL)
+        self._chat_login = _SharedLogin()
+        self._chat_generation = 0
         self._chat_url = None
         self._auth = None
         self.groups: list[JSONDict] | None = None
@@ -93,22 +95,48 @@ class Spond(_SpondBase):
         self.messages: list[JSONDict] | None = None
         self.profile: JSONDict | None = None
 
-    async def _login_chat(self) -> None:
-        """Perform the secondary handshake with Spond's chat server.
+    async def close(self) -> None:
+        """Cancel any pending chat handshake before closing the client."""
+        try:
+            await self._chat_login.cancel()
+        finally:
+            self._chat_url = self._auth = None
+            await super().close()
 
-        The chat API lives on a separate host and uses its own short-lived
-        token (`self._auth`) rather than the regular Bearer token used by the
-        core API. This method is called lazily by `get_messages`,
-        `send_message`, and `_continue_chat` on their first use; the resulting
-        `self._chat_url` and `self._auth` are cached for the lifetime of the
-        client.
-        """
+    async def _login_chat(self) -> None:
+        """Exchange the bearer token for a separate chat session."""
         api_chat_url = f"{self.api_url}chat"
         result = await self._bearer_request("post", api_chat_url)
         url, auth = result.get("url"), result.get("auth")
         if not isinstance(url, str) or not url or not isinstance(auth, str) or not auth:
             raise InvalidResponseError("Invalid chat login response.")
+        self._chat_generation += 1
         self._chat_url, self._auth = url, auth
+
+    async def _chat_request(self, method, path, reader, **kwargs):
+        """Send once, retiring only the chat session rejected by the server."""
+        if not self._auth:
+            await self._chat_login.run(self._login_chat)
+        if not self._auth or not self._chat_url:
+            raise UnauthorizedError("Chat session unavailable.")
+
+        generation = self._chat_generation
+        async with request(
+            self.clientsession,
+            method,
+            f"{self._chat_url}{path}",
+            headers={"auth": self._auth},
+            allow_redirects=False,
+            attempt_timeout=self.request_timeout,
+            **kwargs,
+        ) as response:
+            if response.status == 401:
+                # A late rejection must not invalidate a newer handshake,
+                # even when the server issues the same token again.
+                if self._chat_generation == generation:
+                    self._chat_url = self._auth = None
+                raise UnauthorizedError("Chat request rejected (HTTP 401).")
+            return await reader(response)
 
     @_SpondBase.require_authentication
     async def get_profile(self) -> JSONDict:
@@ -315,37 +343,14 @@ class Spond(_SpondBase):
             A list of chat objects ordered by most recent activity. `None` if
             the account has no chats.
         """
-        if not self._auth:
-            await self._login_chat()
-        url = f"{self._chat_url}/chats/"
-        async with request(
-            self.clientsession,
-            "get",
-            url,
-            allow_redirects=False,
-            attempt_timeout=self.request_timeout,
-            headers={"auth": self._auth},
-            params={"max": str(max_chats)},
-        ) as r:
-            if r.status == 401:
-                raise UnauthorizedError("Chat request rejected (HTTP 401).")
-            data = await read_list(r)
+        data = await self._chat_request(
+            "get", "/chats/", read_list, params={"max": str(max_chats)}
+        )
         self.messages = data
         return data
 
-    async def _post_message(self, url: str, data: JSONDict) -> JSONDict:
-        async with request(
-            self.clientsession,
-            "post",
-            url,
-            json=data,
-            headers={"auth": self._auth},
-            allow_redirects=False,
-            attempt_timeout=self.request_timeout,
-        ) as r:
-            if r.status == 401:
-                raise UnauthorizedError("Chat request rejected (HTTP 401).")
-            return await read_object(r)
+    async def _post_message(self, data: JSONDict) -> JSONDict:
+        return await self._chat_request("post", "/messages", read_object, json=data)
 
     @_SpondBase.require_authentication
     async def _continue_chat(self, chat_id: str, text: str) -> JSONDict:
@@ -366,11 +371,8 @@ class Spond(_SpondBase):
         JSONDict
             The Spond API response for the send operation.
         """
-        if not self._auth:
-            await self._login_chat()
-        url = f"{self._chat_url}/messages"
         data = {"chatId": chat_id, "text": text, "type": "TEXT"}
-        return await self._post_message(url, data)
+        return await self._post_message(data)
 
     @_SpondBase.require_authentication
     async def send_message(
@@ -422,9 +424,6 @@ class Spond(_SpondBase):
             of the authenticated user's groups (propagated from
             `get_person`).
         """
-        if self._auth is None:
-            await self._login_chat()
-
         if chat_id is not None:
             return await self._continue_chat(chat_id, text)
         if group_uid is None or user is None:
@@ -435,14 +434,13 @@ class Spond(_SpondBase):
 
         user_obj = await self.get_person(user)
         user_uid = user_obj["profile"]["id"]
-        url = f"{self._chat_url}/messages"
         data = {
             "text": text,
             "type": "TEXT",
             "recipient": user_uid,
             "groupId": group_uid,
         }
-        return await self._post_message(url, data)
+        return await self._post_message(data)
 
     @_SpondBase.require_authentication
     async def get_events(
