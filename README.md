@@ -66,6 +66,12 @@ stored credentials to the normal login endpoint again. Concurrent callers
 share the login. A second 401 stops the read. Transaction pagination retries
 only the current page, with one retry budget for the entire call.
 
+Use Python booleans for `reauthenticate_on_401`. The default is `False`.
+Earlier versions treated nonempty strings such as `"false"` and `"0"` as
+permission to log in again. Assigning a non-boolean now raises `ValueError`
+and leaves the previous setting unchanged. To turn retries off, assign
+`False` explicitly.
+
 Only direct bearer GETs qualify. The SDK never replays POSTs, PUTs or
 chat messages for authentication and refuses redirects on writes.
 A preliminary read in an event update can retry before the first write.

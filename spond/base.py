@@ -93,9 +93,20 @@ class _SpondBase(ABC):
         self.token = None
         self._bearer_login = _SharedLogin()
         self._login_generation = 0
-        self.reauthenticate_on_401 = False
+        self._reauthenticate_on_401 = False
         self._request_timeout: float | None = None
         self._max_read_retries = 0
+
+    @property
+    def reauthenticate_on_401(self) -> bool:
+        """Allow one automatic login retry on a rejected bearer GET."""
+        return self._reauthenticate_on_401
+
+    @reauthenticate_on_401.setter
+    def reauthenticate_on_401(self, enabled: bool) -> None:
+        if type(enabled) is not bool:
+            raise ValueError("reauthenticate_on_401 must be True or False.")
+        self._reauthenticate_on_401 = enabled
 
     @property
     def request_timeout(self) -> float | None:
