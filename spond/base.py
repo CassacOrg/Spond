@@ -8,6 +8,7 @@ flow used by the `require_authentication` decorator.
 Not intended to be instantiated directly — use a subclass.
 """
 
+import asyncio
 import functools
 from abc import ABC
 from collections.abc import Callable
@@ -48,6 +49,8 @@ class _SpondBase(ABC):
         self.api_url = api_url
         self.clientsession = aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar())
         self.token = None
+        self._login_task: asyncio.Task[None] | None = None
+        self._login_waiters = 0
 
     @property
     def auth_headers(self) -> dict:
@@ -60,21 +63,48 @@ class _SpondBase(ABC):
 
     @staticmethod
     def require_authentication(func: Callable):
-        """Decorator that calls `self.login()` before invoking `func` if the
-        client is not yet authenticated. On `AuthenticationError`, closes the
-        underlying aiohttp session before re-raising."""
+        """Share one automatic login across concurrent calls on this client.
+
+        Authentication failures close the session before reaching the callers.
+        Calls with an existing token and explicit login() calls are unchanged.
+        """
 
         @functools.wraps(func)
         async def wrapper(self, *args, **kwargs):
             if not self.token:
-                try:
-                    await self.login()
-                except AuthenticationError as e:
-                    await self.clientsession.close()
-                    raise e
+                await self._ensure_login()
             return await func(self, *args, **kwargs)
 
         return wrapper
+
+    async def _ensure_login(self) -> None:
+        """Wait for the shared login without cancelling another caller's work."""
+        task = self._login_task
+        if task is None or task.done():
+            task = asyncio.create_task(self._lazy_login())
+            self._login_task = task
+            self._login_waiters = 0
+
+        self._login_waiters += 1
+        try:
+            await asyncio.shield(task)
+        finally:
+            # A retry may already have started after a transport failure.
+            if self._login_task is task:
+                self._login_waiters -= 1
+                if not self._login_waiters:
+                    self._login_task = None
+                    if not task.done():
+                        task.cancel()
+                        await asyncio.gather(task, return_exceptions=True)
+
+    async def _lazy_login(self) -> None:
+        """Share authentication and session cleanup across concurrent callers."""
+        try:
+            await self.login()
+        except AuthenticationError:
+            await self.clientsession.close()
+            raise
 
     async def login(self) -> None:
         """Authenticate against the Spond API and store the access token on
