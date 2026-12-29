@@ -39,6 +39,61 @@ def mock_payload() -> JSONDict:
     return MOCK_PAYLOAD
 
 
+class TestGroupFilters:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("bad_id", ["", "  ", "\t\n", False, 0, 7, ["PRIVATE"]])
+    @pytest.mark.parametrize(
+        ("method", "field", "cache"),
+        [
+            ("get_events", "group_id", "events"),
+            ("get_events", "subgroup_id", "events"),
+            ("get_posts", "group_id", "posts"),
+        ],
+    )
+    async def test_invalid_filter_before_login(
+        self, s, method, field, cache, bad_id
+    ) -> None:
+        previous = [{"id": "previous"}]
+        setattr(s, cache, previous)
+        with (
+            patch.object(s, "login") as login,
+            patch.object(s.clientsession, "get") as get,
+            pytest.raises(ValueError, match=f"^{field} ") as error,
+        ):
+            await getattr(s, method)(**{field: bad_id})
+
+        assert "PRIVATE" not in str(error.value)
+        assert getattr(s, cache) is previous
+        login.assert_not_called()
+        get.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("group", "subgroup", "expected"),
+        [
+            (None, None, {}),
+            ("G", None, {"groupId": "G"}),
+            (None, "S", {"subGroupId": "S"}),
+            ("G", "S", {"groupId": "G", "subGroupId": "S"}),
+        ],
+    )
+    async def test_event_filters(self, s, group, subgroup, expected) -> None:
+        s.token = MOCK_TOKEN
+        with patch("aiohttp.ClientSession.get") as get:
+            response = get.return_value.__aenter__.return_value
+            response.status = 200
+            response.json = AsyncMock(return_value=[{"id": "event"}])
+            result = await s.get_events(group, subgroup, include_scheduled=True)
+
+        assert result is s.events
+        get.assert_called_once()
+        assert get.call_args.kwargs["params"] == {
+            "max": "100",
+            "scheduled": "True",
+            **expected,
+        }
+
+
 class TestEventMethods:
     MOCK_EVENT: JSONDict = {
         "id": "ID1",
@@ -640,7 +695,11 @@ class TestRequireAuthenticationDecorator:
         """Decorated methods must expose their real parameter list."""
         import inspect
 
-        # `get_posts` is decorated and has a distinctive signature
+        assert list(inspect.signature(Spond.get_messages).parameters) == [
+            "self",
+            "max_chats",
+        ]
+        # Keep the public signature when authentication moves behind validation.
         params = list(inspect.signature(Spond.get_posts).parameters)
         assert params == ["self", "group_id", "max_posts", "include_comments"]
 
@@ -655,4 +714,5 @@ class TestRequireAuthenticationDecorator:
 
     def test_decorator_preserves_name(self) -> None:
         """`__name__` must be the method's, not 'wrapper'."""
+        assert Spond.get_groups.__name__ == "get_groups"
         assert Spond.get_events.__name__ == "get_events"

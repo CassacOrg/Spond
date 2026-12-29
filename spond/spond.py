@@ -22,6 +22,22 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 
+def _group_filters(
+    group_id: str | None, subgroup_id: str | None = None
+) -> dict[str, str]:
+    """Omit only absent filters so an empty ID cannot broaden a list request."""
+    params = {}
+    if group_id is not None:
+        if not isinstance(group_id, str) or not group_id.strip():
+            raise ValueError("group_id must be a nonblank string or None.")
+        params["groupId"] = group_id
+    if subgroup_id is not None:
+        if not isinstance(subgroup_id, str) or not subgroup_id.strip():
+            raise ValueError("subgroup_id must be a nonblank string or None.")
+        params["subGroupId"] = subgroup_id
+    return params
+
+
 def _event_timestamp(value: datetime | date) -> str:
     """Serialize an event filter in UTC without using the host time zone."""
     if isinstance(value, datetime):
@@ -338,6 +354,12 @@ class Spond(_SpondBase):
         return recipient
 
     @_SpondBase.require_authentication
+    async def _fetch_filtered_list(
+        self, url: str, params: dict[str, str]
+    ) -> list[JSONDict] | None:
+        """Authenticate only after the caller has validated the filters."""
+        return await self._bearer_request("get", url, reader=read_list, params=params)
+
     async def get_posts(
         self,
         group_id: str | None = None,
@@ -372,7 +394,7 @@ class Spond(_SpondBase):
         Raises
         ------
         ValueError
-            Raised when the request to the API fails.
+            A supplied group ID is not a nonblank string, or the request fails.
         """
         url = f"{self.api_url}posts/"
         params: dict[str, str] = {
@@ -380,10 +402,9 @@ class Spond(_SpondBase):
             "max": str(max_posts),
             "includeComments": str(include_comments).lower(),
         }
-        if group_id:
-            params["groupId"] = group_id
+        params.update(_group_filters(group_id))
 
-        data = await self._bearer_request("get", url, reader=read_list, params=params)
+        data = await self._fetch_filtered_list(url, params)
         self.posts = data
         return data
 
@@ -505,7 +526,6 @@ class Spond(_SpondBase):
         }
         return await self._post_message(data)
 
-    @_SpondBase.require_authentication
     async def get_events(
         self,
         group_id: str | None = None,
@@ -576,8 +596,8 @@ class Spond(_SpondBase):
         Raises
         ------
         ValueError
-            Raised when the request to the API fails. This occurs if the response
-            status indicates an error. The exception omits the response body.
+            A supplied group or subgroup ID is not a nonblank string, or the
+            request fails. The exception omits the response body.
         """
         url = f"{self.api_url}sponds/"
         params = {
@@ -592,14 +612,11 @@ class Spond(_SpondBase):
         ):
             if value is not None:
                 params[key] = _event_timestamp(value)
-        if group_id:
-            params["groupId"] = group_id
-        if subgroup_id:
-            params["subGroupId"] = subgroup_id
+        params.update(_group_filters(group_id, subgroup_id))
         if include_hidden:
             params["includeHidden"] = "true"
 
-        data = await self._bearer_request("get", url, reader=read_list, params=params)
+        data = await self._fetch_filtered_list(url, params)
         self.events = data
         return data
 
