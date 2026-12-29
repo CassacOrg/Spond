@@ -43,11 +43,12 @@ def _check_status(response: aiohttp.ClientResponse) -> None:
         # The calling client handles bearer and chat authentication separately.
         return
     if status in (408, 429, 500, 502, 503, 504):
-        raw = response.headers.get("Retry-After")
+        headers = response.headers
+        raw = headers["Retry-After"] if "Retry-After" in headers else None
         if (
             raw is not None
-            and hasattr(response.headers, "getall")
-            and len(response.headers.getall("Retry-After")) != 1
+            and hasattr(headers, "getall")
+            and len(headers.getall("Retry-After")) != 1
         ):
             raise SpondHTTPError(status)
         delay = _retry_after(raw) if raw is not None else None
