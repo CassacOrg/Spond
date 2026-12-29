@@ -155,6 +155,12 @@ Empty strings previously dropped the filter silently. Blank strings and
 non-string IDs now raise `ValueError` before login or any request, leaving
 the previous result intact.
 
+Use Python booleans (`True` or `False`) for `include_scheduled` and
+`include_hidden`. Both default to `False`. Earlier versions treated the
+string `"false"` as a request to include hidden events. Strings, numbers
+and `None` now raise `ValueError` before login or any request and leave
+the previous result intact.
+
 The four time filters (`min_start`, `max_start`, `min_end`, `max_end`) accept
 Python dates and datetimes. Use timezone-aware datetimes for local times.
 The client converts them to UTC and truncates fractional seconds to
@@ -221,7 +227,9 @@ Change a member's response for an event (e.g. accept/decline)
 
 ### get_posts()
 Retrieve posts from group walls. Use `group_id` to select a group, following
-the same rules as `get_events()`.
+the same rules as `get_events()`. Set `include_comments` to `True` (the
+default) or `False`. Other values raise `ValueError` before login or any
+request and leave the previous result intact.
 
 ### get_profile()
 Retrieve information connected to the user's account.

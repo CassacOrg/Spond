@@ -39,6 +39,52 @@ def mock_payload() -> JSONDict:
     return MOCK_PAYLOAD
 
 
+class TestListFlags:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "value", ["false", "0", "true", "", 0, 1, None, [], {"PRIVATE": 1}]
+    )
+    @pytest.mark.parametrize(
+        ("method", "field", "cache"),
+        [
+            ("get_events", "include_hidden", "events"),
+            ("get_events", "include_scheduled", "events"),
+            ("get_posts", "include_comments", "posts"),
+        ],
+    )
+    async def test_invalid_flag(self, s, method, field, cache, value) -> None:
+        previous = [{"id": "previous"}]
+        setattr(s, cache, previous)
+        with (
+            patch.object(s, "login") as login,
+            patch.object(s.clientsession, "get") as get,
+            pytest.raises(ValueError) as error,
+        ):
+            await getattr(s, method)(group_id="PRIVATE", **{field: value})
+
+        assert str(error.value) == f"{field} must be True or False."
+        assert getattr(s, cache) is previous
+        login.assert_not_called()
+        get.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("hidden", [False, True])
+    @pytest.mark.parametrize("scheduled", [False, True])
+    async def test_event_flags(self, s, hidden, scheduled) -> None:
+        s.token = MOCK_TOKEN
+        with patch("aiohttp.ClientSession.get") as get:
+            response = get.return_value.__aenter__.return_value
+            response.status = 200
+            response.json = AsyncMock(return_value=[])
+            await s.get_events("G", include_hidden=hidden, include_scheduled=scheduled)
+
+        expected = {"groupId": "G", "max": "100", "scheduled": str(scheduled)}
+        if hidden:
+            expected["includeHidden"] = "true"
+        get.assert_called_once()
+        assert get.call_args.kwargs["params"] == expected
+
+
 class TestGroupFilters:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("bad_id", ["", "  ", "\t\n", False, 0, 7, ["PRIVATE"]])
