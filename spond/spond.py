@@ -22,6 +22,12 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 
+def _require_bool(name: str, value: object) -> None:
+    """Reject ambiguous flags such as the truthy string "false"."""
+    if type(value) is not bool:
+        raise ValueError(f"{name} must be True or False.")
+
+
 def _group_filters(
     group_id: str | None, subgroup_id: str | None = None
 ) -> dict[str, str]:
@@ -394,8 +400,9 @@ class Spond(_SpondBase):
         Raises
         ------
         ValueError
-            A supplied group ID is not a nonblank string, or the request fails.
+            The group ID or comment flag is invalid, or the request fails.
         """
+        _require_bool("include_comments", include_comments)
         url = f"{self.api_url}posts/"
         params: dict[str, str] = {
             "type": "PLAIN",
@@ -596,9 +603,11 @@ class Spond(_SpondBase):
         Raises
         ------
         ValueError
-            A supplied group or subgroup ID is not a nonblank string, or the
+            A group ID, subgroup ID or visibility flag is invalid, or the
             request fails. The exception omits the response body.
         """
+        _require_bool("include_scheduled", include_scheduled)
+        _require_bool("include_hidden", include_hidden)
         url = f"{self.api_url}sponds/"
         params = {
             "max": str(max_events),
