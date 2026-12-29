@@ -631,14 +631,11 @@ class Spond(_SpondBase):
         """
         return await self._get_entity(self._EVENT, uid)
 
-    @_SpondBase.require_authentication
     async def update_event(self, uid: str, updates: JSONDict) -> JSONDict:
         """Update an existing event by merging changes into the current state.
 
-        The implementation fetches the event via `_get_entity()`, copies the
-        fields present in `_EVENT_TEMPLATE` from the existing event as the
-        base, then overlays any keys provided in `updates`. The merged event
-        is POSTed back to `sponds/{uid}`.
+        The client copies the requested changes, fetches the current event
+        and merges the writable fields. It sends the result to `sponds/{uid}`.
 
         Parameters
         ----------
@@ -647,7 +644,8 @@ class Spond(_SpondBase):
         updates : JSONDict
             Mapping of keys to new values. Only keys present in
             `_EVENT_TEMPLATE` are honoured. A value of `None` leaves the
-            existing field unchanged. Example:
+            existing field unchanged. An explicit event ID must match
+            `uid`. The following call changes the description alone.
 
             ```python
             await s.update_event(uid, {"description": "New description"})
@@ -656,20 +654,44 @@ class Spond(_SpondBase):
         Returns
         -------
         JSONDict
-            The Spond API response from the POST — the updated event as
-            persisted server-side.
-        """
-        event = await self._get_entity(self._EVENT, uid)
-        url = f"{self.api_url}sponds/{uid}"
+            The updated event returned by the server.
 
+        Raises
+        ------
+        ValueError
+            The supplied event ID conflicts with the target.
+        InvalidResponseError
+            The server returned an unexpected event. If this occurs after
+            the POST, check the event before submitting another update.
+        """
+        if not isinstance(uid, str) or not uid.strip():
+            raise KeyError("Event not found.")
+        supplied_id = updates.get("id")
+        if supplied_id is not None and supplied_id != uid:
+            raise ValueError("Event update ID must match the target.")
+
+        # Capture writable values before _get_entity awaits login or the GET.
+        changes = {
+            key: deepcopy(updates[key])
+            for key in self._EVENT_TEMPLATE
+            if key != "id" and updates.get(key) is not None
+        }
+        changes["id"] = uid
+        event = await self._get_entity(self._EVENT, uid)
         base_event = deepcopy(self._EVENT_TEMPLATE)
         for key in base_event:
-            if updates.get(key) is not None:
-                base_event[key] = deepcopy(updates[key])
+            if key in changes:
+                base_event[key] = changes[key]
             elif event.get(key) is not None:
                 base_event[key] = deepcopy(event[key])
 
-        return await self._bearer_request("post", url, json=base_event)
+        url = f"{self.api_url}sponds/{uid}"
+        result = await self._bearer_request("post", url, json=base_event)
+        if result.get("id") != uid:
+            raise InvalidResponseError(
+                "Event update unconfirmed. Check the event before retrying."
+            )
+        return result
 
     @_SpondBase.require_authentication
     async def get_event_attendance_xlsx(self, uid: str) -> bytes:

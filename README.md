@@ -169,6 +169,20 @@ events = await client.get_events(
 This example sends start bounds of `16:30` and `19:00` UTC on 11 January.
 A direct lookup via `get_event(uid)` is independent of the list filters.
 
+### update_event(uid, updates)
+
+The event ID in `uid` determines the target. Omit `updates["id"]`, set it to
+`None` or supply the same ID. A conflicting ID raises `ValueError` before
+any request. The SDK copies the supplied writable values before waiting for
+login or the event lookup. Explicit values such as `False`, `0`, `""` and
+`[]` are preserved.
+
+The fetched event and the update response must both identify the target.
+A missing or different ID raises `InvalidResponseError`. If the POST was
+sent, the change may already have been applied. Fetch the event with
+`await client.get_event(uid)` and check the result before trying again.
+The SDK never automatically repeats the POST.
+
 ### get_person()
 Get a member's details.
 
