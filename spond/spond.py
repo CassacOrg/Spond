@@ -22,6 +22,19 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 
+def _list_limit(name: str, value: int) -> str:
+    """Validate before login and serialize the consumer API's max parameter."""
+    if type(value) is not int or value < 1:
+        raise ValueError(f"{name} must be a positive integer.")
+    return str(value)
+
+
+def _check_list_size(data: list[JSONDict] | None, limit: int) -> None:
+    """Reject an oversized response before replacing the previous result."""
+    if data is not None and len(data) > limit:
+        raise InvalidResponseError("List exceeds the requested limit.")
+
+
 def _require_bool(name: str, value: object) -> None:
     """Reject ambiguous flags such as the truthy string "false"."""
     if type(value) is not bool:
@@ -383,7 +396,7 @@ class Spond(_SpondBase):
         group_id : str, optional
             Filter by group. Uses `groupId` API parameter.
         max_posts : int, optional
-            Set a limit on the number of posts returned.
+            Positive integer limit on the number of posts returned.
             For performance reasons, defaults to 20.
             Uses `max` API parameter.
         include_comments : bool, optional
@@ -400,22 +413,24 @@ class Spond(_SpondBase):
         Raises
         ------
         ValueError
-            The group ID or comment flag is invalid, or the request fails.
+            A filter or limit is invalid, or the request fails.
+        InvalidResponseError
+            The response contains more than `max_posts` posts.
         """
         _require_bool("include_comments", include_comments)
         url = f"{self.api_url}posts/"
         params: dict[str, str] = {
             "type": "PLAIN",
-            "max": str(max_posts),
+            "max": _list_limit("max_posts", max_posts),
             "includeComments": str(include_comments).lower(),
         }
         params.update(_group_filters(group_id))
 
         data = await self._fetch_filtered_list(url, params)
+        _check_list_size(data, max_posts)
         self.posts = data
         return data
 
-    @_SpondBase.require_authentication
     async def get_messages(self, max_chats: int = 100) -> list[JSONDict] | None:
         """Retrieve recent chats (one-to-one and group conversations).
 
@@ -428,7 +443,7 @@ class Spond(_SpondBase):
         Parameters
         ----------
         max_chats : int, optional
-            Maximum number of chats to return. Defaults to 100 for performance.
+            Positive integer limit on the number of chats. Defaults to 100.
             Uses the `max` API parameter.
 
         Returns
@@ -436,12 +451,25 @@ class Spond(_SpondBase):
         list[JSONDict] or None
             A list of chat objects ordered by most recent activity. `None` if
             the account has no chats.
+
+        Raises
+        ------
+        ValueError
+            The limit is invalid, or the request fails.
+        InvalidResponseError
+            The response contains more than `max_chats` chats.
         """
-        data = await self._chat_request(
-            "get", "/chats/", read_list, params={"max": str(max_chats)}
-        )
+        limit = _list_limit("max_chats", max_chats)
+        data = await self._fetch_chats(limit)
+        _check_list_size(data, max_chats)
         self.messages = data
         return data
+
+    @_SpondBase.require_authentication
+    async def _fetch_chats(self, limit: str) -> list[JSONDict] | None:
+        return await self._chat_request(
+            "get", "/chats/", read_list, params={"max": limit}
+        )
 
     async def _post_message(self, data: JSONDict) -> JSONDict:
         return await self._chat_request("post", "/messages", read_object, json=data)
@@ -590,7 +618,7 @@ class Spond(_SpondBase):
             Uses `minStartTimestamp` API parameter; relates to `startTimestamp` event
             attribute.
         max_events : int, optional
-            Set a limit on the number of events returned.
+            Positive integer limit on the number of events returned.
             For performance reasons, defaults to 100.
             Uses `max` API parameter.
 
@@ -603,14 +631,15 @@ class Spond(_SpondBase):
         Raises
         ------
         ValueError
-            A group ID, subgroup ID or visibility flag is invalid, or the
-            request fails. The exception omits the response body.
+            A filter or limit is invalid, or the request fails.
+        InvalidResponseError
+            The response contains more than `max_events` events.
         """
         _require_bool("include_scheduled", include_scheduled)
         _require_bool("include_hidden", include_hidden)
         url = f"{self.api_url}sponds/"
         params = {
-            "max": str(max_events),
+            "max": _list_limit("max_events", max_events),
             "scheduled": str(include_scheduled),
         }
         for key, value in (
@@ -626,6 +655,7 @@ class Spond(_SpondBase):
             params["includeHidden"] = "true"
 
         data = await self._fetch_filtered_list(url, params)
+        _check_list_size(data, max_events)
         self.events = data
         return data
 

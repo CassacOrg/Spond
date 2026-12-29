@@ -10,7 +10,7 @@ import aiohttp
 import pytest
 import pytest_asyncio
 
-from spond import AuthenticationError
+from spond import AuthenticationError, InvalidResponseError
 from spond.base import _SpondBase
 from spond.spond import Spond
 
@@ -37,6 +37,74 @@ def mock_token() -> str:
 @pytest.fixture
 def mock_payload() -> JSONDict:
     return MOCK_PAYLOAD
+
+
+@pytest.mark.parametrize(
+    ("method", "field", "cache"),
+    [
+        ("get_events", "max_events", "events"),
+        ("get_posts", "max_posts", "posts"),
+        ("get_messages", "max_chats", "messages"),
+    ],
+)
+@pytest.mark.asyncio
+class TestListLimits:
+    @pytest.mark.parametrize(
+        "value", [0, -1, True, False, None, 1.5, float("nan"), "2", "PRIVATE"]
+    )
+    async def test_invalid_limit(self, s, method, field, cache, value) -> None:
+        previous = [{"id": "prior"}]
+        setattr(s, cache, previous)
+        with (
+            patch.object(s, "login") as login,
+            patch.object(s, "_login_chat") as handshake,
+            patch.object(s.clientsession, "get") as get,
+            pytest.raises(ValueError) as error,
+        ):
+            await getattr(s, method)(**{field: value})
+
+        assert str(error.value) == f"{field} must be a positive integer."
+        login.assert_not_called()
+        handshake.assert_not_called()
+        get.assert_not_called()
+        assert getattr(s, cache) is previous
+
+    async def test_oversized_list(self, s, method, field, cache) -> None:
+        s.token = MOCK_TOKEN
+        s._auth = "test-chat"
+        s._chat_url = "http://simulator.invalid"
+        s.max_read_retries = 3
+        previous = [{"id": "prior"}]
+        setattr(s, cache, previous)
+        with patch("aiohttp.ClientSession.get") as get:
+            response = get.return_value.__aenter__.return_value
+            response.status = 200
+            response.json = AsyncMock(return_value=[{"id": "PRIVATE"}, {"id": "other"}])
+            with pytest.raises(InvalidResponseError) as error:
+                await getattr(s, method)(**{field: 1})
+
+        assert "PRIVATE" not in str(error.value)
+        assert getattr(s, cache) is previous
+        assert previous == [{"id": "prior"}]
+        get.assert_called_once()
+        assert get.call_args.kwargs["params"]["max"] == "1"
+
+    @pytest.mark.parametrize("rows", [None, [], [{"id": 1}], [{"id": 2}, {"id": 1}]])
+    async def test_within_limit(self, s, method, field, cache, rows) -> None:
+        s.token = MOCK_TOKEN
+        s._auth = "test-chat"
+        s._chat_url = "http://simulator.invalid"
+        setattr(s, cache, [{"id": "prior"}])
+        with patch("aiohttp.ClientSession.get") as get:
+            response = get.return_value.__aenter__.return_value
+            response.status = 200
+            response.json = AsyncMock(return_value=rows)
+            result = await getattr(s, method)(**{field: 2})
+
+        assert result == rows
+        assert getattr(s, cache) is result
+        get.assert_called_once()
+        assert get.call_args.kwargs["params"]["max"] == "2"
 
 
 class TestListFlags:
@@ -741,11 +809,12 @@ class TestRequireAuthenticationDecorator:
         """Decorated methods must expose their real parameter list."""
         import inspect
 
+        assert list(inspect.signature(Spond.get_person).parameters) == ["self", "user"]
+        # Keep the public signatures when authentication moves behind validation.
         assert list(inspect.signature(Spond.get_messages).parameters) == [
             "self",
             "max_chats",
         ]
-        # Keep the public signature when authentication moves behind validation.
         params = list(inspect.signature(Spond.get_posts).parameters)
         assert params == ["self", "group_id", "max_posts", "include_comments"]
 

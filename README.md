@@ -138,6 +138,19 @@ repeating the operation.
 
 ## Key methods
 
+### List limits
+
+Use positive Python integers for `max_events` (default 100), `max_posts`
+(default 20) and `max_chats` (default 100). Earlier versions forwarded
+invalid limits to the server. Zero, negative numbers, booleans, strings,
+floats and `None` now raise `ValueError` before login or any request.
+
+If the server returns more items than requested, the SDK raises
+`InvalidResponseError` without returning a partial list. Both errors leave
+the previous cached result intact. This check runs after decoding the
+response and does not limit download size. Spond Club transactions still
+use a separate full-page threshold.
+
 ### get_groups()
 
 Get details of all your group memberships and all members of those groups.
@@ -200,8 +213,7 @@ The SDK never automatically repeats the POST.
 Get a member's details.
 
 ### get_messages(max_chats=100)
-Get chats, limited to 100 by default.
-Optional parameter allows more events to be returned.
+Get up to 100 recent chats by default. Use `max_chats` to change the limit.
 
 ### send_message(text, user=None, group_uid=None, chat_id=None)
 Send a message with content `text`.
