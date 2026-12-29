@@ -10,6 +10,7 @@ events, posts, and chats. For the separate Spond Club finance API, see
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, ClassVar
 
 from . import InvalidResponseError, JSONDict, SpondHTTPError, UnauthorizedError
@@ -19,7 +20,20 @@ from .base import _SharedLogin, _SpondBase
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from datetime import datetime
+
+
+def _event_timestamp(value: datetime | date) -> str:
+    """Serialize an event filter in UTC without using the host time zone."""
+    if isinstance(value, datetime):
+        if value.utcoffset() is None:
+            instant = value.replace(tzinfo=UTC)
+        else:
+            instant = value.astimezone(UTC)
+    elif isinstance(value, date):
+        instant = datetime.combine(value, datetime.min.time(), tzinfo=UTC)
+    else:
+        raise TypeError("Event time filters require a date or datetime.")
+    return instant.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 class Spond(_SpondBase):
@@ -64,7 +78,6 @@ class Spond(_SpondBase):
     """
 
     _API_BASE_URL: ClassVar = "https://api.spond.com/core/v1/"
-    _DT_FORMAT: ClassVar = "%Y-%m-%dT00:00:00.000Z"
     _EVENT_TEMPLATE: ClassVar = _EVENT_TEMPLATE
     _EVENT: ClassVar = "event"
     _GROUP: ClassVar = "group"
@@ -499,10 +512,10 @@ class Spond(_SpondBase):
         subgroup_id: str | None = None,
         include_scheduled: bool = False,
         include_hidden: bool = False,
-        max_end: datetime | None = None,
-        min_end: datetime | None = None,
-        max_start: datetime | None = None,
-        min_start: datetime | None = None,
+        max_end: datetime | date | None = None,
+        min_end: datetime | date | None = None,
+        max_start: datetime | date | None = None,
+        min_start: datetime | date | None = None,
         max_events: int = 100,
     ) -> list[JSONDict] | None:
         """Retrieve events visible to the authenticated user.
@@ -511,11 +524,10 @@ class Spond(_SpondBase):
         and by visibility (scheduled, hidden). The full response is cached on
         `self.events`.
 
-        Note: `get_event(uid)` looks up events via this method's cache, so
-        it inherits these defaults — an event that doesn't appear in the
-        first `max_events` results or is excluded by `include_scheduled=False`
-        is unreachable through `get_event()`. If you need broader visibility,
-        call this method directly with appropriate filters.
+        Timezone-aware datetimes are converted to UTC. Naive datetimes
+        are interpreted as UTC and dates mean midnight UTC. Fractional
+        seconds are truncated to milliseconds. A direct lookup with
+        `get_event(uid)` is independent of these filters and the cache.
 
         Parameters
         ----------
@@ -534,19 +546,19 @@ class Spond(_SpondBase):
             Include hidden events.
             Uses `includeHidden` API parameter.
             'includeHidden' filter is only available inside a group.
-        max_end : datetime, optional
+        max_end : datetime or date, optional
             Only include events which end before or at this datetime.
             Uses `maxEndTimestamp` API parameter; relates to `endTimestamp` event
             attribute.
-        min_end : datetime, optional
+        min_end : datetime or date, optional
             Only include events which end after or at this datetime.
             Uses `minEndTimestamp` API parameter; relates to `endTimestamp` event
             attribute.
-        max_start : datetime, optional
+        max_start : datetime or date, optional
             Only include events which start before or at this datetime.
             Uses `maxStartTimestamp` API parameter; relates to `startTimestamp` event
             attribute.
-        min_start : datetime, optional
+        min_start : datetime or date, optional
             Only include events which start after or at this datetime.
             Uses `minStartTimestamp` API parameter; relates to `startTimestamp` event
             attribute.
@@ -572,14 +584,14 @@ class Spond(_SpondBase):
             "max": str(max_events),
             "scheduled": str(include_scheduled),
         }
-        if max_end:
-            params["maxEndTimestamp"] = max_end.strftime(self._DT_FORMAT)
-        if max_start:
-            params["maxStartTimestamp"] = max_start.strftime(self._DT_FORMAT)
-        if min_end:
-            params["minEndTimestamp"] = min_end.strftime(self._DT_FORMAT)
-        if min_start:
-            params["minStartTimestamp"] = min_start.strftime(self._DT_FORMAT)
+        for key, value in (
+            ("maxEndTimestamp", max_end),
+            ("maxStartTimestamp", max_start),
+            ("minEndTimestamp", min_end),
+            ("minStartTimestamp", min_start),
+        ):
+            if value is not None:
+                params[key] = _event_timestamp(value)
         if group_id:
             params["groupId"] = group_id
         if subgroup_id:
