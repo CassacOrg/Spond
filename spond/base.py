@@ -10,15 +10,21 @@ Not intended to be instantiated directly — use a subclass.
 
 import asyncio
 import functools
+import math
 from abc import ABC
 from collections.abc import Callable
-from contextlib import asynccontextmanager
 from typing import Self
 
 import aiohttp
 
 from spond import AuthenticationError, UnauthorizedError
-from spond._http import request
+from spond._http import (
+    DisconnectedError,
+    ReadRetries,
+    TransientHTTPError,
+    read_object,
+    request,
+)
 
 # Only known, fixed diagnostic codes may appear in login errors.
 _SAFE_LOGIN_ERROR_CODES = ("twoFactorRequired", "outOfLoginAttempts")
@@ -55,6 +61,34 @@ class _SpondBase(ABC):
         self._login_waiters = 0
         self._login_generation = 0
         self.reauthenticate_on_401 = False
+        self._request_timeout: float | None = None
+        self._max_read_retries = 0
+
+    @property
+    def request_timeout(self) -> float | None:
+        """Optional additional deadline in seconds per HTTP attempt."""
+        return self._request_timeout
+
+    @request_timeout.setter
+    def request_timeout(self, seconds: float | None) -> None:
+        if seconds is not None and (
+            type(seconds) not in (int, float)
+            or not 0 < seconds <= 86400
+            or not math.isfinite(seconds)
+        ):
+            raise ValueError("request_timeout must be in (0, 86400] or None.")
+        self._request_timeout = seconds
+
+    @property
+    def max_read_retries(self) -> int:
+        """Number of extra transient read attempts, from zero to three."""
+        return self._max_read_retries
+
+    @max_read_retries.setter
+    def max_read_retries(self, count: int) -> None:
+        if type(count) is not int or not 0 <= count <= 3:
+            raise ValueError("max_read_retries must be an integer from 0 to 3.")
+        self._max_read_retries = count
 
     @property
     def closed(self) -> bool:
@@ -115,28 +149,48 @@ class _SpondBase(ABC):
 
         return wrapper
 
-    @asynccontextmanager
     async def _bearer_request(
-        self, method, url, *, extra_headers=None, retry=True, **kwargs
+        self,
+        method,
+        url,
+        *,
+        reader=read_object,
+        extra_headers=None,
+        retry=True,
+        retries=None,
+        **kwargs,
     ):
-        """Retry only a direct bearer GET, never a whole SDK operation."""
+        """Read and release each response before retrying a bearer GET."""
         if method != "get":
             kwargs["allow_redirects"] = False
         can_retry = method == "get" and retry and self.reauthenticate_on_401
+        if retries is None:
+            retries = ReadRetries(self.max_read_retries)
         while True:
             token = self.token
             generation = self._login_generation
             if not token:
                 raise UnauthorizedError("No usable access token (HTTP 401).")
             headers = {**(extra_headers or {}), **self.auth_headers}
-            async with request(
-                self.clientsession, method, url, headers=headers, **kwargs
-            ) as response:
-                if response.status != 401:
-                    yield response
-                    return
-                if response.history:
-                    raise UnauthorizedError("Redirect target returned HTTP 401.")
+            try:
+                async with request(
+                    self.clientsession,
+                    method,
+                    url,
+                    headers=headers,
+                    attempt_timeout=self.request_timeout,
+                    **kwargs,
+                ) as response:
+                    if response.status != 401:
+                        return await reader(response)
+                    if response.history:
+                        raise UnauthorizedError("Redirect target returned HTTP 401.")
+            except (TransientHTTPError, TimeoutError, DisconnectedError) as error:
+                if method != "get" or self.closed or not await retries.wait(error):
+                    raise
+                if self.closed:
+                    raise
+                continue
 
             # Release the response before login, even with a one-slot connector.
             # A late rejection must not invalidate a more recent login.
@@ -199,6 +253,7 @@ class _SpondBase(ABC):
             "post",
             login_url,
             login=True,
+            attempt_timeout=self.request_timeout,
             json=data,
             allow_redirects=False,
         ) as r:
