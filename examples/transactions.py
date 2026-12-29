@@ -15,13 +15,15 @@ parser = argparse.ArgumentParser(
 parser.add_argument(
     "-m",
     "--max",
-    help="The max number of transactions to query for",
+    help="Positive transaction threshold (the final page is returned in full)",
     type=int,
     dest="max",
     default=1000,
 )
 
 args = parser.parse_args()
+if args.max < 1:
+    parser.error("--max must be a positive integer")
 
 
 async def main() -> None:

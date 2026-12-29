@@ -60,7 +60,6 @@ class SpondClub(_SpondBase):
         super().__init__(username, password, self._API_BASE_URL)
         self.transactions: list[JSONDict] | None = None
 
-    @_SpondBase.require_authentication
     async def get_transactions(
         self, club_id: str, skip: int | None = None, max_items: int = 100
     ) -> list[JSONDict]:
@@ -85,12 +84,14 @@ class SpondClub(_SpondBase):
             `groupId` used elsewhere in the Spond API — find it in the URL
             of the Spond Club web UI.
         skip : int, optional
-            Pagination cursor (number of records to skip). Normally left as
+            Pagination cursor (number of records to skip). Must be a
+            non-negative integer when supplied. Normally left as
             `None`; the method advances it between requests.
         max_items : int, optional
             Stop fetching once at least this many transactions are
-            accumulated. Defaults to 100. The final list may be slightly
-            longer than `max_items` since the server returns pages of 25.
+            accumulated. Must be a positive integer. Defaults to 100.
+            The final list may be slightly longer than `max_items` since the
+            server returns pages of 25.
 
         Returns
         -------
@@ -100,10 +101,21 @@ class SpondClub(_SpondBase):
         Raises
         ------
         ValueError
-            A page returned a non-200 status or an unexpected JSON shape.
+            Invalid pagination arguments are rejected before login. A page
+            with a non-200 status or unexpected JSON shape also raises this error.
         InvalidResponseError
             A transaction ID is missing, invalid or repeated.
         """
+        if skip is not None and (type(skip) is not int or skip < 0):
+            raise ValueError("skip must be a non-negative integer or None.")
+        if type(max_items) is not int or max_items < 1:
+            raise ValueError("max_items must be a positive integer.")
+        return await self._fetch_transactions(club_id, skip, max_items)
+
+    @_SpondBase.require_authentication
+    async def _fetch_transactions(
+        self, club_id: str, skip: int | None, max_items: int
+    ) -> list[JSONDict]:
         transactions: list[JSONDict] = []
         seen_ids: set[str | int] = set()
         url = f"{self.api_url}transactions"
