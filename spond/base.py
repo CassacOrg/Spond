@@ -13,6 +13,7 @@ import functools
 from abc import ABC
 from collections.abc import Callable
 from json import JSONDecodeError
+from typing import Self
 
 import aiohttp
 
@@ -51,6 +52,40 @@ class _SpondBase(ABC):
         self.token = None
         self._login_task: asyncio.Task[None] | None = None
         self._login_waiters = 0
+
+    @property
+    def closed(self) -> bool:
+        """Whether the underlying HTTP session is closed."""
+        return self.clientsession.closed
+
+    async def close(self) -> None:
+        """Stop any shared automatic login and close the HTTP session.
+
+        Safe to call repeatedly, including after a rejected automatic login.
+        Finish other API requests before closing the client.
+        """
+        task = self._login_task
+        try:
+            if (
+                task is not None
+                and not task.done()
+                and task is not asyncio.current_task()
+            ):
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        finally:
+            if not self.closed:
+                await self.clientsession.close()
+
+    async def __aenter__(self) -> Self:
+        """Enter the client context without logging in."""
+        if self.closed:
+            raise RuntimeError("Session is closed")
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        """Close the client without suppressing the caller's exception."""
+        await self.close()
 
     @property
     def auth_headers(self) -> dict:

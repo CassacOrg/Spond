@@ -34,7 +34,7 @@ class Spond(_SpondBase):
     refresh, set the relevant attribute to `None` and call the `get_*` method
     again, or call the underlying `get_*s()` method directly.
 
-    Remember to close the underlying aiohttp session when finished:
+    Use an async context or close the client in a finally block.
 
     ```python
     s = Spond(username="...", password="...")
@@ -42,7 +42,7 @@ class Spond(_SpondBase):
         groups = await s.get_groups()
         ...
     finally:
-        await s.clientsession.close()
+        await s.close()
     ```
 
     Example
@@ -52,11 +52,10 @@ class Spond(_SpondBase):
     from spond import spond
 
     async def main():
-        s = spond.Spond(username="me@example.invalid", password="secret")
-        groups = await s.get_groups() or []
-        for g in groups:
-            print(g["name"])
-        await s.clientsession.close()
+        async with spond.Spond("me@example.invalid", "secret") as s:
+            groups = await s.get_groups() or []
+            for g in groups:
+                print(g["name"])
 
     asyncio.run(main())
     ```
@@ -73,9 +72,8 @@ class Spond(_SpondBase):
 
         The credentials are stored on the instance and used to obtain an access
         token on the first authenticated call. An aiohttp `ClientSession` is
-        opened immediately; close it via `await s.clientsession.close()`
-        (where `s` is the constructed instance) when finished, to avoid
-        `Unclosed client session` warnings.
+        opened immediately. Use `async with` or call `await s.close()` when
+        finished to avoid leaking the session.
 
         Parameters
         ----------
