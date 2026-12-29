@@ -104,8 +104,7 @@ class Spond(_SpondBase):
         client.
         """
         api_chat_url = f"{self.api_url}chat"
-        async with self._bearer_request("post", api_chat_url) as r:
-            result = await read_object(r)
+        result = await self._bearer_request("post", api_chat_url)
         url, auth = result.get("url"), result.get("auth")
         if not isinstance(url, str) or not url or not isinstance(auth, str) or not auth:
             raise InvalidResponseError("Invalid chat login response.")
@@ -125,8 +124,7 @@ class Spond(_SpondBase):
             The profile object as returned by the Spond API.
         """
         url = f"{self._API_BASE_URL}profile"
-        async with self._bearer_request("get", url) as r:
-            data = await read_object(r)
+        data = await self._bearer_request("get", url)
         if not data.get("id"):
             raise InvalidResponseError("Missing profile identifier.")
         self.profile = data
@@ -149,8 +147,7 @@ class Spond(_SpondBase):
             account has no groups at all.
         """
         url = f"{self.api_url}groups/"
-        async with self._bearer_request("get", url) as r:
-            data = await read_list(r)
+        data = await self._bearer_request("get", url, reader=read_list)
         self.groups = data
         return data
 
@@ -292,8 +289,7 @@ class Spond(_SpondBase):
         if group_id:
             params["groupId"] = group_id
 
-        async with self._bearer_request("get", url, params=params) as r:
-            data = await read_list(r)
+        data = await self._bearer_request("get", url, reader=read_list, params=params)
         self.posts = data
         return data
 
@@ -327,6 +323,7 @@ class Spond(_SpondBase):
             "get",
             url,
             allow_redirects=False,
+            attempt_timeout=self.request_timeout,
             headers={"auth": self._auth},
             params={"max": str(max_chats)},
         ) as r:
@@ -344,6 +341,7 @@ class Spond(_SpondBase):
             json=data,
             headers={"auth": self._auth},
             allow_redirects=False,
+            attempt_timeout=self.request_timeout,
         ) as r:
             if r.status == 401:
                 raise UnauthorizedError("Chat request rejected (HTTP 401).")
@@ -541,8 +539,7 @@ class Spond(_SpondBase):
         if include_hidden:
             params["includeHidden"] = "true"
 
-        async with self._bearer_request("get", url, params=params) as r:
-            data = await read_list(r)
+        data = await self._bearer_request("get", url, reader=read_list, params=params)
         self.events = data
         return data
 
@@ -612,8 +609,7 @@ class Spond(_SpondBase):
             elif event.get(key) is not None:
                 base_event[key] = deepcopy(event[key])
 
-        async with self._bearer_request("post", url, json=base_event) as r:
-            return await read_object(r)
+        return await self._bearer_request("post", url, json=base_event)
 
     @_SpondBase.require_authentication
     async def get_event_attendance_xlsx(self, uid: str) -> bytes:
@@ -643,13 +639,16 @@ class Spond(_SpondBase):
             ```
         """
         url = f"{self.api_url}sponds/{uid}/export"
-        async with self._bearer_request("get", url) as r:
+
+        async def _read_export(r) -> bytes:
             if r.content_type in ("application/json", "text/html", "text/plain"):
                 raise InvalidResponseError("Unexpected attendance export format.")
             data = await r.read()
             if not data:
                 raise InvalidResponseError("Empty attendance export.")
             return data
+
+        return await self._bearer_request("get", url, reader=_read_export)
 
     @_SpondBase.require_authentication
     async def change_response(self, uid: str, user: str, payload: JSONDict) -> JSONDict:
@@ -681,8 +680,7 @@ class Spond(_SpondBase):
             (`acceptedIds`, `declinedIds`, `unansweredIds`, etc.).
         """
         url = f"{self.api_url}sponds/{uid}/responses/{user}"
-        async with self._bearer_request("put", url, json=payload) as r:
-            return await read_object(r)
+        return await self._bearer_request("put", url, json=payload)
 
     @_SpondBase.require_authentication
     async def _get_entity(self, entity_type: str, uid: str) -> JSONDict:
@@ -750,8 +748,7 @@ class Spond(_SpondBase):
         url = f"{self.api_url}sponds/{uid}"
         params = {"includeComments": "true"}
         try:
-            async with self._bearer_request("get", url, params=params) as r:
-                event = await read_object(r)
+            event = await self._bearer_request("get", url, params=params)
         except SpondHTTPError as error:
             if error.status == 404:
                 raise KeyError("Event not found.") from None

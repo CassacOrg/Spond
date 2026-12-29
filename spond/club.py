@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar
 
 from . import SpondHTTPError
-from ._http import read_list
+from ._http import ReadRetries, read_list
 from .base import _SpondBase
 
 if TYPE_CHECKING:
@@ -104,19 +104,24 @@ class SpondClub(_SpondBase):
         transactions: list[JSONDict] = []
         url = f"{self.api_url}transactions"
         generation = self._login_generation
+        retries = ReadRetries(self.max_read_retries)
+
+        async def _read_page(r):
+            if r.status != 200:
+                raise SpondHTTPError(r.status)
+            return await read_list(r, transactions=True)
 
         while True:
             params = None if skip is None else {"skip": skip}
-            async with self._bearer_request(
+            page = await self._bearer_request(
                 "get",
                 url,
                 extra_headers={"X-Spond-Clubid": club_id},
                 params=params,
                 retry=generation == self._login_generation,
-            ) as r:
-                if r.status != 200:
-                    raise SpondHTTPError(r.status)
-                page = await read_list(r, transactions=True)
+                reader=_read_page,
+                retries=retries,
+            )
 
             if not page:
                 break

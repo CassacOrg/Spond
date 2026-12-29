@@ -74,6 +74,33 @@ Check the outcome of an interrupted write before manually repeating it.
 This policy responds to server rejections. It does not infer token expiry
 from the client clock or use a refresh-token endpoint.
 
+### Timeouts and bounded read retries
+
+Both clients keep the session timeout and perform zero extra transient
+attempts by default. Configure each client before use.
+
+```python
+client.request_timeout = 10.0
+client.max_read_retries = 2
+```
+
+- `request_timeout` adds a deadline per HTTP attempt, including reading
+  the response. It applies to login, chat and writes too. Use a positive
+  number of seconds up to 86400, or `None` to remove the extra deadline.
+  A shorter session timeout still applies. Use an outer `asyncio.timeout`
+  to bound a complete operation including waits and pagination.
+- `max_read_retries` allows 0 to 3 extra attempts for bearer GETs after
+  a timeout, connection reset, server disconnect or HTTP 408, 429, 500,
+  502, 503 or 504. Transaction pages share this budget. Only the current
+  page is repeated. The optional 401 replay has its own separate limit.
+- The SDK waits 1, 2 then 4 seconds when no Retry-After header is present.
+  A single header with 1–9 ASCII digits or a standard GMT HTTP date
+  (IMF-fixdate) overrides the delay. A past date means zero seconds.
+  An invalid, repeated or longer-than-30-second delay stops retries.
+- Login, chat and writes never use this retry policy. Cancellation and
+  invalid response data propagate immediately. The limits count SDK
+  attempts. The HTTP library may reconnect internally on a stale connection.
+
 ### HTTP errors and diagnostics
 
 For API and chat requests, handle these errors before using the result.
@@ -88,9 +115,8 @@ For API and chat requests, handle these errors before using the result.
 | Other aiohttp transport failure | `aiohttp.ClientError` |
 
 Both `SpondHTTPError` and `InvalidResponseError` inherit from `ValueError`.
-On HTTP 429, `error.retry_after` contains seconds for a Retry-After value
-of one to nine ASCII digits. It is `None` for other values, including dates.
-There is no automatic wait or retry for rate limits, server errors or timeouts.
+For transient HTTP statuses, `error.retry_after` gives the requested delay in
+seconds when the header is usable. Otherwise it is `None`.
 Login responses retain their separate `AuthenticationError` handling.
 
 Normal error messages omit server bodies and request URLs. Avoid logging
