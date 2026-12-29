@@ -36,3 +36,16 @@ class UnauthorizedError(AuthenticationError, ValueError):
     Also a ValueError for callers that handle HTTP status errors that way.
     The rejected response body is never included in this error.
     """
+
+
+class SpondHTTPError(ValueError):
+    """Unsuccessful API response with a numeric status and optional delay."""
+
+    def __init__(self, status: int, retry_after: int | None = None) -> None:
+        self.status = status
+        self.retry_after = retry_after
+        super().__init__(f"Request failed (HTTP {status}).")
+
+
+class InvalidResponseError(ValueError):
+    """A successful response could not be used as the expected data type."""

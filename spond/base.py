@@ -13,12 +13,12 @@ import functools
 from abc import ABC
 from collections.abc import Callable
 from contextlib import asynccontextmanager
-from json import JSONDecodeError
 from typing import Self
 
 import aiohttp
 
 from spond import AuthenticationError, UnauthorizedError
+from spond._http import request
 
 # Only known, fixed diagnostic codes may appear in login errors.
 _SAFE_LOGIN_ERROR_CODES = ("twoFactorRequired", "outOfLoginAttempts")
@@ -123,18 +123,15 @@ class _SpondBase(ABC):
         if method != "get":
             kwargs["allow_redirects"] = False
         can_retry = method == "get" and retry and self.reauthenticate_on_401
-        request = getattr(self.clientsession, method)
         while True:
             token = self.token
             generation = self._login_generation
             if not token:
                 raise UnauthorizedError("No usable access token (HTTP 401).")
             headers = {**(extra_headers or {}), **self.auth_headers}
-            async with request(url, headers=headers, **kwargs) as response:
-                if response.status == 403:
-                    raise ValueError("Access denied (HTTP 403).")
-                if method != "get" and response.status in (301, 302, 303, 307, 308):
-                    raise ValueError("Refusing to redirect a write request.")
+            async with request(
+                self.clientsession, method, url, headers=headers, **kwargs
+            ) as response:
                 if response.status != 401:
                     yield response
                     return
@@ -197,13 +194,18 @@ class _SpondBase(ABC):
         self.token = None
         login_url = f"{self.api_url}auth2/login"
         data = {"email": self.username, "password": self.password}
-        async with self.clientsession.post(
-            login_url, json=data, allow_redirects=False
+        async with request(
+            self.clientsession,
+            "post",
+            login_url,
+            login=True,
+            json=data,
+            allow_redirects=False,
         ) as r:
             status = r.status
             try:
                 login_result = await r.json()
-            except (aiohttp.ContentTypeError, JSONDecodeError, UnicodeDecodeError):
+            except (aiohttp.ContentTypeError, ValueError, RecursionError):
                 raise AuthenticationError(
                     f"Login failed (HTTP {status}). Invalid JSON response."
                 ) from None

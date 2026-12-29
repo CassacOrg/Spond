@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar
 
+from . import SpondHTTPError
+from ._http import read_list
 from .base import _SpondBase
 
 if TYPE_CHECKING:
@@ -113,15 +115,9 @@ class SpondClub(_SpondBase):
                 retry=generation == self._login_generation,
             ) as r:
                 if r.status != 200:
-                    raise ValueError(
-                        f"Transaction request failed with status {r.status}"
-                    )
-                page = await r.json()
+                    raise SpondHTTPError(r.status)
+                page = await read_list(r, transactions=True)
 
-            if not isinstance(page, list) or any(
-                not isinstance(row, dict) for row in page
-            ):
-                raise ValueError("Expected a list of transactions")
             if not page:
                 break
 
