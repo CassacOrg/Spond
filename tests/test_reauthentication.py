@@ -33,6 +33,42 @@ def setup_client(client, *requests):
     )
 
 
+@pytest.mark.parametrize("client_type", [Spond, SpondClub])
+@pytest.mark.parametrize(
+    "value", ["false", "0", "true", "", 0, 1, 1.0, None, [], {"PRIVATE": 1}]
+)
+async def test_reauthentication_requires_bool(client_type, value):
+    async with client_type("test@example.invalid", "unused") as client:
+        assert client.reauthenticate_on_401 is False
+        client.token = "old"
+        client.login = AsyncMock()
+        for enabled in (False, True):
+            client.reauthenticate_on_401 = enabled
+            with pytest.raises(ValueError) as error:
+                client.reauthenticate_on_401 = value
+            assert str(error.value) == "reauthenticate_on_401 must be True or False."
+            assert client.reauthenticate_on_401 is enabled
+            assert client.token == "old"
+        client.login.assert_not_called()
+
+
+@pytest.mark.parametrize("client_type", [Spond, SpondClub])
+async def test_disabled_reauthentication_stays_off_after_invalid_setting(client_type):
+    async with client_type("test@example.invalid", "unused") as client:
+        setup_client(client, reply(401))
+        client.reauthenticate_on_401 = False
+        with pytest.raises(ValueError):
+            client.reauthenticate_on_401 = "false"
+        with pytest.raises(UnauthorizedError):
+            if client_type is SpondClub:
+                await client.get_transactions("club-a")
+            else:
+                await client.get_profile()
+        client.clientsession.get.assert_called_once()
+        client.clientsession.post.assert_not_called()
+        assert client.token is None
+
+
 async def test_default_rejects_without_retry_or_cache_change():
     async with Spond("test@example.invalid", "unused") as client:
         client.token = "old"
