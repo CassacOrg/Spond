@@ -218,6 +218,21 @@ Retrieve posts from group walls.
 ### get_profile()
 Retrieve information connected to the user's account.
 
+### SpondClub.get_transactions(club_id, skip=None, max_items=100)
+
+The SDK returns full pages in server order. For example, a limit of 26
+can return 50 rows when the server sends pages of 25.
+
+Each row must have an integer or nonblank string `id`. The SDK compares IDs
+by type and value within a single call, including the entire last page.
+If any ID is missing, invalid or repeated, the call raises `InvalidResponseError`
+and leaves `client.transactions` at its previous successful value. Discard
+the failed export and fetch again from the original offset. Removing duplicates
+alone could hide rows skipped when page boundaries moved.
+
+This check detects repeated IDs. It cannot detect every missing row or
+guarantee a snapshot while transactions are changing on the server.
+
 ## Example scripts
 
 The following scripts are included in `examples/`.  Some of the scripts might require additional packages to be installed (csv, ical etc).
