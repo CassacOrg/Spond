@@ -142,10 +142,32 @@ repeating the operation.
 
 Get details of all your group memberships and all members of those groups.
 
-### get_events([group_id, subgroup_id, include_scheduled, max_end, min_end, max_start, min_start, max_events])
+### get_events()
 
-Get details of events, limited to 100 by default.
-Optional parameters allow filtering by start and end datetimes, group and subgroup; more events to be returned; inclusion of 'scheduled' events.
+Retrieve up to 100 events by default. Use `max_events` to change the limit.
+Other filters include `group_id`, `subgroup_id`, `include_scheduled` and
+`include_hidden`.
+
+The four time filters (`min_start`, `max_start`, `min_end`, `max_end`) accept
+Python dates and datetimes. Use timezone-aware datetimes for local times.
+The client converts them to UTC and truncates fractional seconds to
+milliseconds. Naive datetimes are interpreted as UTC on every machine.
+A plain date still means midnight UTC. Earlier versions silently replaced
+the time of every datetime with midnight UTC.
+
+```python
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+oslo = ZoneInfo("Europe/Oslo")
+events = await client.get_events(
+    min_start=datetime(2027, 1, 11, 17, 30, tzinfo=oslo),
+    max_start=datetime(2027, 1, 11, 20, 0, tzinfo=oslo),
+)
+```
+
+This example sends start bounds of `16:30` and `19:00` UTC on 11 January.
+A direct lookup via `get_event(uid)` is independent of the list filters.
 
 ### get_person()
 Get a member's details.
