@@ -15,6 +15,8 @@ def response(data, status=200):
     context = MagicMock()
     reply = context.__aenter__.return_value
     reply.status = status
+    reply.headers = {}
+    reply.history = ()
     reply.ok = status < 400
     reply.json = AsyncMock(return_value=data)
     return context
