@@ -303,3 +303,56 @@ async def test_distinct_transaction_ids_keep_order_and_values(club, monkeypatch)
     for club_id in ("club-a", "club-b"):
         assert await club.get_transactions(club_id, max_items=1) == original
     assert rows == original
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("argument", "value"),
+    [
+        ("max_items", 0),
+        ("max_items", -1),
+        ("max_items", False),
+        ("max_items", True),
+        ("max_items", 1.5),
+        ("max_items", float("nan")),
+        ("max_items", float("inf")),
+        ("max_items", None),
+        ("max_items", "PRIVATE"),
+        ("skip", -1),
+        ("skip", False),
+        ("skip", True),
+        ("skip", 1.0),
+        ("skip", "PRIVATE"),
+    ],
+)
+async def test_invalid_pagination_before_login(club, monkeypatch, argument, value):
+    previous = [{"id": "prior"}]
+    club.transactions = previous
+    club.token = None
+    login = AsyncMock(side_effect=AssertionError("Unexpected login"))
+    get = MagicMock(side_effect=AssertionError("Unexpected request"))
+    monkeypatch.setattr(club, "login", login)
+    monkeypatch.setattr(club.clientsession, "get", get)
+
+    with pytest.raises(ValueError, match=argument) as error:
+        await club.get_transactions("PRIVATE-club", **{argument: value})
+
+    assert "PRIVATE" not in str(error.value)
+    assert club.transactions is previous
+    assert not club.closed
+    login.assert_not_called()
+    get.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_zero_offset_and_minimum_threshold(club, monkeypatch):
+    rows = [{"id": i} for i in range(25)]
+    get = MagicMock(return_value=response(rows))
+    monkeypatch.setattr(club.clientsession, "get", get)
+
+    result = await club.get_transactions("club-a", skip=0, max_items=1)
+
+    assert result == rows
+    assert club.transactions is result
+    get.assert_called_once()
+    assert get.call_args.kwargs["params"] == {"skip": 0}

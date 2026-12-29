@@ -220,6 +220,12 @@ Retrieve information connected to the user's account.
 
 ### SpondClub.get_transactions(club_id, skip=None, max_items=100)
 
+Use a positive integer for `max_items` and either `None` or a non-negative
+integer for `skip`. Booleans, floats and numeric strings are rejected.
+Invalid arguments raise `ValueError` before login or any page request and
+leave the previous result intact. Earlier versions could fetch a full page
+even when `max_items` was zero or negative.
+
 The SDK returns full pages in server order. For example, a limit of 26
 can return 50 rows when the server sends pages of 25.
 
