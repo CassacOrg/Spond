@@ -172,6 +172,7 @@ class TestEventMethods:
             "heading": "New",
             "updated": "2026-05-14T13:00:00Z",
         }
+        mock_post.return_value.__aenter__.return_value.status = 200
         mock_post.return_value.__aenter__.return_value.json = AsyncMock(
             return_value=api_response
         )
@@ -384,7 +385,7 @@ class TestPostMethods:
         """Test that get_posts returns posts from the API."""
         s.token = mock_token
 
-        mock_get.return_value.__aenter__.return_value.ok = True
+        mock_get.return_value.__aenter__.return_value.status = 200
         mock_get.return_value.__aenter__.return_value.json = AsyncMock(
             return_value=self.MOCK_POSTS
         )
@@ -413,7 +414,7 @@ class TestPostMethods:
         """Test that group_id is passed as a query parameter."""
         s.token = mock_token
 
-        mock_get.return_value.__aenter__.return_value.ok = True
+        mock_get.return_value.__aenter__.return_value.status = 200
         mock_get.return_value.__aenter__.return_value.json = AsyncMock(
             return_value=[self.MOCK_POSTS[0]]
         )
@@ -441,7 +442,7 @@ class TestPostMethods:
         """Test that max_posts parameter is respected."""
         s.token = mock_token
 
-        mock_get.return_value.__aenter__.return_value.ok = True
+        mock_get.return_value.__aenter__.return_value.status = 200
         mock_get.return_value.__aenter__.return_value.json = AsyncMock(return_value=[])
 
         await s.get_posts(max_posts=5)
@@ -455,7 +456,7 @@ class TestPostMethods:
         """Test that include_comments=False is passed correctly."""
         s.token = mock_token
 
-        mock_get.return_value.__aenter__.return_value.ok = True
+        mock_get.return_value.__aenter__.return_value.status = 200
         mock_get.return_value.__aenter__.return_value.json = AsyncMock(return_value=[])
 
         await s.get_posts(include_comments=False)

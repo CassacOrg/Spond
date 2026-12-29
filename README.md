@@ -74,6 +74,30 @@ Check the outcome of an interrupted write before manually repeating it.
 This policy responds to server rejections. It does not infer token expiry
 from the client clock or use a refresh-token endpoint.
 
+### HTTP errors and diagnostics
+
+For API and chat requests, handle these errors before using the result.
+
+| Condition | Exception |
+| --- | --- |
+| HTTP 401 | `UnauthorizedError` with the retry rules above |
+| Missing event (404) | `KeyError` |
+| Other unsuccessful HTTP status | `SpondHTTPError` with numeric `status` |
+| Unusable JSON or unexpected response shape | `InvalidResponseError` |
+| Timeout | `TimeoutError` |
+| Other aiohttp transport failure | `aiohttp.ClientError` |
+
+Both `SpondHTTPError` and `InvalidResponseError` inherit from `ValueError`.
+On HTTP 429, `error.retry_after` contains seconds for a Retry-After value
+of one to nine ASCII digits. It is `None` for other values, including dates.
+There is no automatic wait or retry for rate limits, server errors or timeouts.
+Login responses retain their separate `AuthenticationError` handling.
+
+Normal error messages omit server bodies and request URLs. Avoid logging
+request objects, exception internals or tracebacks that include local variables.
+After a timeout or invalid response to a write, check the outcome before
+repeating the operation.
+
 ## Key methods
 
 ### get_groups()
