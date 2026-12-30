@@ -90,7 +90,17 @@ async def test_server_delay_and_release(delay, seconds):
         sleep.assert_awaited_once_with(seconds)
 
 
-@pytest.mark.parametrize("delay", ["31", "-1", "invalid", "", "9" * 5000, "duplicate"])
+@pytest.mark.parametrize(
+    "delay",
+    [
+        "31",
+        "-1",
+        "invalid",
+        "",
+        pytest.param("9" * 5000, id="oversized-retry-after"),
+        "duplicate",
+    ],
+)
 async def test_unusable_or_excessive_delay_stops(delay):
     async with Spond("user", "unused") as client:
         client.token = "token"

@@ -68,7 +68,13 @@ async def test_http_failure_never_reads_body(operation, args, method):
 
 @pytest.mark.parametrize(
     ("value", "delay"),
-    [("0", 0), ("30", 30), ("-1", None), ("PRIVATE", None), ("1" * 5000, None)],
+    [
+        ("0", 0),
+        ("30", 30),
+        ("-1", None),
+        ("PRIVATE", None),
+        pytest.param("1" * 5000, None, id="oversized-retry-after"),
+    ],
 )
 async def test_rate_limit_never_replays(value, delay):
     async with SpondClub("test@example.invalid", "unused") as client:
