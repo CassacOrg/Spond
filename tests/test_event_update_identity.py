@@ -34,10 +34,10 @@ async def test_conflict_prevents_login_read_and_write(supplied):
 @pytest.mark.parametrize("target", [None, "", "  ", 1])
 async def test_invalid_target_prevents_lookup(target):
     async with Spond("user", "unused") as client:
-        client._get_entity = AsyncMock()
+        client._fetch_event_by_uid = AsyncMock()
         with pytest.raises(KeyError):
             await client.update_event(target, {"heading": "Example"})
-        client._get_entity.assert_not_awaited()
+        client._fetch_event_by_uid.assert_not_awaited()
 
 
 @pytest.mark.parametrize("identity", [{}, {"id": None}, {"id": "event"}])

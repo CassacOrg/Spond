@@ -12,6 +12,7 @@ from __future__ import annotations
 from copy import deepcopy
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, ClassVar
+from urllib.parse import quote
 
 from . import InvalidResponseError, JSONDict, SpondHTTPError, UnauthorizedError
 from ._event_template import _EVENT_TEMPLATE
@@ -20,6 +21,13 @@ from .base import _SharedLogin, _SpondBase
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+
+
+def _path_id(value: str) -> str:
+    """Encode one raw ID without letting it change the route or query."""
+    if not isinstance(value, str) or not value.strip() or value in (".", ".."):
+        raise ValueError("Expected a nonblank ID other than '.' or '..'.")
+    return quote(value, safe="")
 
 
 def _list_limit(name: str, value: int) -> str:
@@ -228,6 +236,7 @@ class Spond(_SpondBase):
         self.groups = data
         return data
 
+    @_SpondBase.require_authentication
     async def get_group(self, uid: str) -> JSONDict:
         """Look up a single group by its unique id.
 
@@ -659,6 +668,12 @@ class Spond(_SpondBase):
         self.events = data
         return data
 
+    def _event_url(self, uid: str) -> str:
+        """Keep the lookup and update KeyError contract for missing IDs."""
+        if not isinstance(uid, str) or not uid.strip():
+            raise KeyError("Event not found.")
+        return f"{self.api_url}sponds/{_path_id(uid)}"
+
     async def get_event(self, uid: str) -> JSONDict:
         """Look up a single event by its unique id.
 
@@ -683,7 +698,7 @@ class Spond(_SpondBase):
         KeyError
             If `uid` is blank or no event with that id exists.
         ValueError
-            If the API returns any other error.
+            If the ID is a dot segment or the API returns any other error.
         """
         return await self._get_entity(self._EVENT, uid)
 
@@ -714,26 +729,27 @@ class Spond(_SpondBase):
 
         Raises
         ------
+        KeyError
+            The event ID is missing or the event was not found.
         ValueError
-            The supplied event ID conflicts with the target.
+            The target is a dot segment or the supplied ID conflicts with it.
         InvalidResponseError
             The server returned an unexpected event. If this occurs after
             the POST, check the event before submitting another update.
         """
-        if not isinstance(uid, str) or not uid.strip():
-            raise KeyError("Event not found.")
+        url = self._event_url(uid)
         supplied_id = updates.get("id")
         if supplied_id is not None and supplied_id != uid:
             raise ValueError("Event update ID must match the target.")
 
-        # Capture writable values before _get_entity awaits login or the GET.
+        # Capture writable values before _fetch_event_by_uid awaits login or the GET.
         changes = {
             key: deepcopy(updates[key])
             for key in self._EVENT_TEMPLATE
             if key != "id" and updates.get(key) is not None
         }
         changes["id"] = uid
-        event = await self._get_entity(self._EVENT, uid)
+        event = await self._fetch_event_by_uid(uid, url)
         base_event = deepcopy(self._EVENT_TEMPLATE)
         for key in base_event:
             if key in changes:
@@ -741,7 +757,6 @@ class Spond(_SpondBase):
             elif event.get(key) is not None:
                 base_event[key] = deepcopy(event[key])
 
-        url = f"{self.api_url}sponds/{uid}"
         result = await self._bearer_request("post", url, json=base_event)
         if result.get("id") != uid:
             raise InvalidResponseError(
@@ -749,7 +764,6 @@ class Spond(_SpondBase):
             )
         return result
 
-    @_SpondBase.require_authentication
     async def get_event_attendance_xlsx(self, uid: str) -> bytes:
         """Download the attendance report for an event as XLSX bytes.
 
@@ -773,11 +787,14 @@ class Spond(_SpondBase):
             import pathlib
 
             data = await s.get_event_attendance_xlsx(uid)
-            pathlib.Path(f"{uid}.xlsx").write_bytes(data)
+            pathlib.Path("attendance.xlsx").write_bytes(data)
             ```
         """
-        url = f"{self.api_url}sponds/{uid}/export"
+        url = f"{self.api_url}sponds/{_path_id(uid)}/export"
+        return await self._fetch_export(url)
 
+    @_SpondBase.require_authentication
+    async def _fetch_export(self, url: str) -> bytes:
         async def _read_export(r) -> bytes:
             if r.content_type in ("application/json", "text/html", "text/plain"):
                 raise InvalidResponseError("Unexpected attendance export format.")
@@ -788,7 +805,6 @@ class Spond(_SpondBase):
 
         return await self._bearer_request("get", url, reader=_read_export)
 
-    @_SpondBase.require_authentication
     async def change_response(self, uid: str, user: str, payload: JSONDict) -> JSONDict:
         """Update a single member's response (accept/decline) for an event.
 
@@ -817,10 +833,13 @@ class Spond(_SpondBase):
             The event's `responses` object with the updated id lists
             (`acceptedIds`, `declinedIds`, `unansweredIds`, etc.).
         """
-        url = f"{self.api_url}sponds/{uid}/responses/{user}"
-        return await self._bearer_request("put", url, json=payload)
+        url = f"{self.api_url}sponds/{_path_id(uid)}/responses/{_path_id(user)}"
+        return await self._put_response(url, payload)
 
     @_SpondBase.require_authentication
+    async def _put_response(self, url: str, payload: JSONDict) -> JSONDict:
+        return await self._bearer_request("put", url, json=payload)
+
     async def _get_entity(self, entity_type: str, uid: str) -> JSONDict:
         """Internal lookup helper shared by `get_event` and `get_group`.
 
@@ -856,7 +875,7 @@ class Spond(_SpondBase):
             # Direct fetch by uid, so this is not constrained by
             # `get_events()`'s default `max_events` cap or its
             # `include_scheduled=False` filter.
-            return await self._fetch_event_by_uid(uid)
+            return await self._fetch_event_by_uid(uid, self._event_url(uid))
         if entity_type == self._GROUP:
             if not self.groups:
                 await self.get_groups()
@@ -874,16 +893,13 @@ class Spond(_SpondBase):
                 return entity
         raise KeyError(errmsg)
 
-    async def _fetch_event_by_uid(self, uid: str) -> JSONDict:
+    @_SpondBase.require_authentication
+    async def _fetch_event_by_uid(self, uid: str, url: str) -> JSONDict:
         """Fetch a single event from the singular endpoint.
 
         `includeComments=true` makes the response shape match a list-endpoint
         element (the singular endpoint otherwise omits the `comments` field).
         """
-        if not uid:
-            # `sponds/` with no uid is the list endpoint.
-            raise KeyError("Event not found.")
-        url = f"{self.api_url}sponds/{uid}"
         params = {"includeComments": "true"}
         try:
             event = await self._bearer_request("get", url, params=params)

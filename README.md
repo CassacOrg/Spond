@@ -230,6 +230,17 @@ events = await client.get_events(
 This example sends start bounds of `16:30` and `19:00` UTC on 11 January.
 A direct lookup via `get_event(uid)` is independent of the list filters.
 
+### Event and member IDs
+
+Pass raw IDs to `get_event`, `update_event`, `get_event_attendance_xlsx`
+and `change_response`. The client encodes each ID as one URL path segment.
+For example, `a/b` becomes `a%2Fb` in the URL. Supplying `a%2Fb` instead
+would refer to a different ID. JSON bodies keep the original values.
+
+IDs must be nonblank strings other than `.` and `..`. Invalid IDs fail
+before login with `ValueError`. A blank or non-string event ID in
+`get_event` or `update_event` raises `KeyError` instead.
+
 ### update_event(uid, updates)
 
 The event ID in `uid` determines the target. Omit `updates["id"]`, set it to
