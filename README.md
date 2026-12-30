@@ -10,13 +10,14 @@ Simple, unofficial library with some example scripts to access data from the [Sp
 ### Requirements
 
 - Python 3.11 or later
-- `aiohttp` 3.13.0 or later
+- `aiohttp` 3.14.4 or later
 
-The `aiohttp` bound is a compatibility floor, not a security one — which
-advisories matter depends on your application, so pinning is your call. For
-reference: releases below 3.14.3 carry known HTTP-parser advisories, the most
-serious being [CVE-2026-69244](https://github.com/advisories/GHSA-cq5v-8q36-5273).
-Installing without a pin already gives you the newest `aiohttp`.
+This fork follows the minimum in [Olen/Spond #276](https://github.com/Olen/Spond/pull/276).
+It includes fixes to HTTP parsing and response handling described in the
+[aiohttp changelog](https://docs.aiohttp.org/en/stable/changes.html).
+If your application pins an older version, update the constraint and resolve
+your dependencies again. CI runs the SDK tests with both the normal Poetry
+resolution and the minimum version on Python 3.11 through 3.14.
 
 ## Usage
 
