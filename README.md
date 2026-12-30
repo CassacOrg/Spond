@@ -17,7 +17,8 @@ It includes fixes to HTTP parsing and response handling described in the
 [aiohttp changelog](https://docs.aiohttp.org/en/stable/changes.html).
 If your application pins an older version, update the constraint and resolve
 your dependencies again. CI runs the SDK tests with both the normal Poetry
-resolution and the minimum version on Python 3.11 through 3.14.
+resolution and the minimum version on Python 3.11 through 3.15. Each job
+checks that Poetry uses the requested Python version before running the tests.
 
 ## Usage
 

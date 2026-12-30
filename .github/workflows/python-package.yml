@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
 
     steps:
     - name: Check out repository
@@ -34,6 +34,18 @@ jobs:
         virtualenvs-in-project: true
     - name: Install project
       run: poetry install
+    - name: Check the Python interpreter used by Poetry
+      env:
+        EXPECTED_PYTHON: ${{ matrix.python-version }}
+      run: |
+        poetry run python - <<'PYTHON'
+        import os
+        import sys
+
+        print(sys.version)
+        if f"{sys.version_info.major}.{sys.version_info.minor}" != os.environ["EXPECTED_PYTHON"]:
+            raise SystemExit("Poetry selected a different Python version")
+        PYTHON
     - name: Lint with ruff
       # By default, exit with error if rule violations, report issues.
       # Picks up config from `pyproject.toml`.
@@ -50,5 +62,6 @@ jobs:
     - name: Test with the minimum supported aiohttp
       run: |
         poetry run python -m pip install 'aiohttp==3.14.4'
+        poetry run python -c "import aiohttp; print(aiohttp.__version__)"
         poetry run python -m pip check
         poetry run pytest
