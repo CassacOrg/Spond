@@ -9,9 +9,7 @@ repository = 'https://github.com/Olen/Spond'
 
 [tool.poetry.dependencies]
 python = ">=3.11"
-# Compatibility floor, not a security one: 3.13.0 is the oldest aiohttp
-# supporting Python 3.14. Security pinning is left to consumers (see README).
-aiohttp = ">=3.13.0"
+aiohttp = ">=3.14.4"
 
 [tool.poetry.group.dev.dependencies]
 # Constraint on `python` is required: pdoc's transitive `markdown2` declares
