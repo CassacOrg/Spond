@@ -28,9 +28,12 @@ def setup_client(client, *requests):
     client.token = "old"
     client.reauthenticate_on_401 = True
     client.clientsession.get = MagicMock(side_effect=requests)
-    client.clientsession.post = MagicMock(
-        return_value=reply(200, {"accessToken": {"token": "new"}})
+    body = (
+        {"loginToken": "new"}
+        if isinstance(client, SpondClub)
+        else {"accessToken": {"token": "new"}}
     )
+    client.clientsession.post = MagicMock(return_value=reply(200, body))
 
 
 @pytest.mark.parametrize("client_type", [Spond, SpondClub])
@@ -164,6 +167,11 @@ async def test_club_retries_only_current_page_and_keeps_club_header():
         )
         result = await client.get_transactions("club-a", skip=7, max_items=2)
         assert result == [{"id": 1}, {"id": 2}]
+        client.clientsession.post.assert_called_once_with(
+            "https://api.spond.com/club/v1/login",
+            json={"email": "test@example.invalid", "password": "unused"},
+            allow_redirects=False,
+        )
         calls = client.clientsession.get.call_args_list
         assert [c.kwargs["params"]["skip"] for c in calls] == [7, 8, 8]
         assert all(c.kwargs["headers"]["X-Spond-Clubid"] == "club-a" for c in calls)
@@ -331,3 +339,105 @@ async def test_chat_forbidden_does_not_discard_session():
             await client.get_messages()
         assert await client.get_messages() == []
         client.clientsession.post.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("factory", "path", "expected"),
+    [(Spond, "core/v1/auth2/login", "core"), (SpondClub, "club/v1/login", "club")],
+)
+async def test_login_uses_only_the_selected_api(factory, path, expected):
+    async with factory("test@example.invalid", "unused") as client:
+        body = {"accessToken": {"token": "core"}, "loginToken": "club"}
+        client.clientsession.post = MagicMock(return_value=reply(200, body))
+        await client.login()
+        client.clientsession.post.assert_called_once_with(
+            f"https://api.spond.com/{path}",
+            json={"email": "test@example.invalid", "password": "unused"},
+            allow_redirects=False,
+        )
+        assert client.token == expected
+
+
+@pytest.mark.parametrize(
+    ("factory", "body"),
+    [
+        (Spond, {"loginToken": "PRIVATE"}),
+        (Spond, {"accessToken": "PRIVATE", "loginToken": "PRIVATE"}),
+        (SpondClub, {"accessToken": {"token": "PRIVATE"}}),
+    ],
+)
+async def test_wrong_token_shape_is_rejected(factory, body):
+    async with factory("test@example.invalid", "unused") as client:
+        client.token = "old"
+        client.clientsession.post = MagicMock(return_value=reply(200, body))
+        with pytest.raises(AuthenticationError) as exc:
+            await client.login()
+        assert client.token is None
+        assert "PRIVATE" not in str(exc.value)
+        client.clientsession.post.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("status", "token"),
+    [
+        (200, None),
+        (200, 123),
+        (200, {}),
+        (200, ""),
+        (200, " "),
+        (200, "a b"),
+        (200, "PRIVATE\r\n"),
+        (200, "ø"),
+        (302, "PRIVATE"),
+        (401, "PRIVATE"),
+        (404, "PRIVATE"),
+        (503, "PRIVATE"),
+    ],
+)
+async def test_bad_club_login_clears_token_without_fallback(status, token):
+    async with SpondClub("test@example.invalid", "unused") as client:
+        client.token = "previous"
+        client.max_read_retries = 2
+        body = {
+            "loginToken": token,
+            "accessToken": {"token": "PRIVATE"},
+            "errorKey": "PRIVATE",
+        }
+        client.clientsession.post = MagicMock(return_value=reply(status, body))
+        with pytest.raises(AuthenticationError) as exc:
+            await client.login()
+        assert "PRIVATE" not in str(exc.value)
+        assert client.token is None
+        client.clientsession.post.assert_called_once_with(
+            "https://api.spond.com/club/v1/login",
+            json={"email": "test@example.invalid", "password": "unused"},
+            allow_redirects=False,
+        )
+
+
+async def test_cancelled_club_reader_does_not_cancel_shared_login():
+    async with SpondClub("test@example.invalid", "unused") as client:
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def login_body():
+            started.set()
+            await release.wait()
+            return {"loginToken": "club"}
+
+        login = reply(200)
+        login.__aenter__.return_value.json.side_effect = login_body
+        client.clientsession.post = MagicMock(return_value=login)
+        client.clientsession.get = MagicMock(return_value=reply(200, []))
+        async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+            first = group.create_task(client.get_transactions("club-a"))
+            second = group.create_task(client.get_transactions("club-b"))
+            await started.wait()
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+            release.set()
+        assert second.result() == []
+        assert client.token == "club"
+        client.clientsession.post.assert_called_once()
+        client.clientsession.get.assert_called_once()

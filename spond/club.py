@@ -21,8 +21,8 @@ if TYPE_CHECKING:
 class SpondClub(_SpondBase):
     """Async client for the Spond Club finance API.
 
-    Authentication is shared with the consumer API — the same email/password
-    credentials work, but the user must belong to at least one Spond Club
+    Club uses its own login endpoint and bearer token with the same account
+    credentials. The user must belong to at least one Spond Club
     organisation and the `club_id` passed to each method must be one they
     have access to. The `club_id` here is distinct from the consumer-API
     `groupId`.
@@ -44,6 +44,9 @@ class SpondClub(_SpondBase):
     """
 
     _API_BASE_URL: ClassVar = "https://api.spond.com/club/v1/"
+
+    _LOGIN_PATH: ClassVar[str] = "login"
+    _TOKEN_PATH: ClassVar[tuple[str, ...]] = ("loginToken",)
 
     def __init__(self, username: str, password: str) -> None:
         """Construct a Spond Club client.

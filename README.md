@@ -53,6 +53,15 @@ login and cancels its waiting calls. Repeated closes are safe. Existing code
 using `await client.clientsession.close()` still works. Check `client.closed`
 to inspect the session state and create a new client after closing.
 
+### Core and Club login
+
+`Spond` posts to `/core/v1/auth2/login` and reads `accessToken.token`.
+`SpondClub` posts to `/club/v1/login` and reads `loginToken`, following
+[Olen/Spond #273](https://github.com/Olen/Spond/pull/273). This replaces
+the old Club `auth2/login` route. Keep tokens on their respective clients.
+Each client uses the same route for initial login and reauthentication.
+Neither follows login redirects or resends credentials to an alternate route.
+
 ### Rejected access tokens
 
 A direct HTTP 401 on a bearer request invalidates the rejected token.

@@ -13,7 +13,7 @@ import functools
 import math
 from abc import ABC
 from collections.abc import Callable
-from typing import Self
+from typing import ClassVar, Self
 
 import aiohttp
 
@@ -71,6 +71,9 @@ class _SpondBase(ABC):
     and inherit lazy authentication, the `auth_headers` property, the
     `require_authentication` decorator, and the `login()` flow.
     """
+
+    _LOGIN_PATH: ClassVar[str] = "auth2/login"
+    _TOKEN_PATH: ClassVar[tuple[str, ...]] = ("accessToken", "token")
 
     def __init__(self, username: str, password: str, api_url: str) -> None:
         """Initialise credentials and open the aiohttp session.
@@ -267,7 +270,7 @@ class _SpondBase(ABC):
         """
         self._login_generation += 1
         self.token = None
-        login_url = f"{self.api_url}auth2/login"
+        login_url = f"{self.api_url}{self._LOGIN_PATH}"
         data = {"email": self.username, "password": self.password}
         async with request(
             self.clientsession,
@@ -287,14 +290,12 @@ class _SpondBase(ABC):
                 ) from None
         self.token = self._extract_access_token(login_result, status=status)
 
-    @staticmethod
-    def _extract_access_token(login_result: object, *, status: int = 200) -> str:
-        """Pull the access-token string out of a `/auth2/login` response.
+    @classmethod
+    def _extract_access_token(cls, login_result: object, *, status: int = 200) -> str:
+        """Validate the bearer token at the client-specific login response path.
 
-        The response shape is
-        `{"accessToken": {"token": "<JWT>", "expiration": "..."}, ...}`.
-        This helper validates that shape and returns the bearer string used
-        for subsequent API calls.
+        Core expects `accessToken.token` and Club expects `loginToken`.
+        Never fall back to the other client's field.
 
         Parameters
         ----------
@@ -316,17 +317,17 @@ class _SpondBase(ABC):
         """
         if isinstance(login_result, dict):
             if 200 <= status < 300:
-                access = login_result.get("accessToken")
-                if isinstance(access, dict):
-                    token = access.get("token")
-                    if (
-                        isinstance(token, str)
-                        and token
-                        and token.isascii()
-                        and token.isprintable()
-                        and " " not in token
-                    ):
-                        return token
+                token = login_result
+                for key in cls._TOKEN_PATH:
+                    token = token.get(key) if isinstance(token, dict) else None
+                if (
+                    isinstance(token, str)
+                    and token
+                    and token.isascii()
+                    and token.isprintable()
+                    and " " not in token
+                ):
+                    return token
             code = login_result.get("errorKey")
             if isinstance(code, str) and code in _SAFE_LOGIN_ERROR_CODES:
                 raise AuthenticationError(f"Login failed (HTTP {status}). {code}")
