@@ -1,0 +1,39 @@
+name: Latest dependencies
+
+on:
+  schedule:
+    - cron: "17 5 * * 1" # Monday, UTC
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/latest-dependencies.yml
+
+permissions:
+  contents: read
+
+jobs:
+  latest:
+    name: Latest dependencies (Python 3.15)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15'
+      - uses: snok/install-poetry@a783c322200f0519c7926aa6faa857c4e23e9263 # v1
+        with:
+          virtualenvs-create: true
+          virtualenvs-in-project: true
+      - name: Resolve the newest compatible versions in the runner
+        run: |
+          poetry env use "$(command -v python)"
+          poetry update --no-interaction
+          poetry run python -c 'import sys; print(sys.version); assert sys.version_info[:2] == (3, 15)'
+          poetry run python -m pip list
+          poetry run python -m pip check
+      - name: Run the SDK tests
+        run: poetry run python -m pytest
