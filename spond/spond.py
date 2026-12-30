@@ -9,10 +9,12 @@ events, posts, and chats. For the separate Spond Club finance API, see
 
 from __future__ import annotations
 
+import asyncio
 from copy import deepcopy
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, ClassVar
 from urllib.parse import quote
+from weakref import WeakValueDictionary
 
 from . import InvalidResponseError, JSONDict, SpondHTTPError, UnauthorizedError
 from ._event_template import _EVENT_TEMPLATE
@@ -142,6 +144,9 @@ class Spond(_SpondBase):
             currently fail — Spond's TOTP flow is not yet supported.
         """
         super().__init__(username, password, self._API_BASE_URL)
+        self._event_update_locks: WeakValueDictionary[str, asyncio.Lock] = (
+            WeakValueDictionary()
+        )
         self._chat_login = _SharedLogin()
         self._chat_generation = 0
         self._chat_url = None
@@ -707,6 +712,8 @@ class Spond(_SpondBase):
 
         The client copies the requested changes, fetches the current event
         and merges the writable fields. It sends the result to `sponds/{uid}`.
+        Overlapping updates to the same event on this client run in order.
+        Other clients can still change the event between the read and write.
 
         Parameters
         ----------
@@ -742,27 +749,31 @@ class Spond(_SpondBase):
         if supplied_id is not None and supplied_id != uid:
             raise ValueError("Event update ID must match the target.")
 
-        # Capture writable values before _fetch_event_by_uid awaits login or the GET.
+        # Snapshot nested values before waiting for another update or login.
         changes = {
             key: deepcopy(updates[key])
             for key in self._EVENT_TEMPLATE
             if key != "id" and updates.get(key) is not None
         }
         changes["id"] = uid
-        event = await self._fetch_event_by_uid(uid, url)
-        base_event = deepcopy(self._EVENT_TEMPLATE)
-        for key in base_event:
-            if key in changes:
-                base_event[key] = changes[key]
-            elif event.get(key) is not None:
-                base_event[key] = deepcopy(event[key])
+        # Keep the lock alive while holding or waiting for it. Once idle, the
+        # registry need not retain the ID. The GET must be inside the lock.
+        lock = self._event_update_locks.setdefault(uid, asyncio.Lock())
+        async with lock:
+            event = await self._fetch_event_by_uid(uid, url)
+            base_event = deepcopy(self._EVENT_TEMPLATE)
+            for key in base_event:
+                if key in changes:
+                    base_event[key] = changes[key]
+                elif event.get(key) is not None:
+                    base_event[key] = deepcopy(event[key])
 
-        result = await self._bearer_request("post", url, json=base_event)
-        if result.get("id") != uid:
-            raise InvalidResponseError(
-                "Event update unconfirmed. Check the event before retrying."
-            )
-        return result
+            result = await self._bearer_request("post", url, json=base_event)
+            if result.get("id") != uid:
+                raise InvalidResponseError(
+                    "Event update unconfirmed. Check the event before retrying."
+                )
+            return result
 
     async def get_event_attendance_xlsx(self, uid: str) -> bytes:
         """Download the attendance report for an event as XLSX bytes.

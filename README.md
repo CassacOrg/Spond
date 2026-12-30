@@ -246,13 +246,21 @@ before login with `ValueError`. A blank or non-string event ID in
 The event ID in `uid` determines the target. Omit `updates["id"]`, set it to
 `None` or supply the same ID. A conflicting ID raises `ValueError` before
 any request. The SDK copies the supplied writable values before waiting for
-login or the event lookup. Explicit values such as `False`, `0`, `""` and
-`[]` are preserved.
+another update, login or the event lookup. Explicit values such as `False`,
+`0`, `""` and `[]` are preserved.
+
+Overlapping `update_event` calls for the same event on one client run in
+order. Each call reads the event after the preceding call finishes. For
+example, changing the heading and then the description keeps both changes
+when the server returns the updated heading. If both calls set the same
+field, the later update takes precedence. Other event IDs can proceed
+independently. This does not coordinate separate clients or other writers.
 
 The fetched event and the update response must both identify the target.
 A missing or different ID raises `InvalidResponseError`. If the POST was
-sent, the change may already have been applied. Fetch the event with
-`await client.get_event(uid)` and check the result before trying again.
+sent, the change may already have been applied, even after cancellation.
+Fetch the event with `await client.get_event(uid)` and check the result
+before trying again.
 The SDK never automatically repeats the POST.
 
 ### get_person()
