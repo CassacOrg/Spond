@@ -37,20 +37,24 @@ def _retry_after(value: str) -> int | None:
         return None
 
 
+def response_delay(response: aiohttp.ClientResponse) -> int | None:
+    headers = response.headers
+    if "Retry-After" not in headers:
+        return None
+    if hasattr(headers, "getall") and len(headers.getall("Retry-After")) != 1:
+        return None
+    return _retry_after(headers["Retry-After"])
+
+
 def _check_status(response: aiohttp.ClientResponse) -> None:
     status = response.status
     if 200 <= status < 300 or status == 401:
         # The calling client handles bearer and chat authentication separately.
         return
     if status in (408, 429, 500, 502, 503, 504):
-        headers = response.headers
-        delay = None
-        if "Retry-After" in headers:
-            if hasattr(headers, "getall") and len(headers.getall("Retry-After")) != 1:
-                raise SpondHTTPError(status)
-            delay = _retry_after(headers["Retry-After"])
-            if delay is None:
-                raise SpondHTTPError(status)
+        delay = response_delay(response)
+        if "Retry-After" in response.headers and delay is None:
+            raise SpondHTTPError(status)
         if response.history:
             raise SpondHTTPError(status, delay)
         raise TransientHTTPError(status, delay)
