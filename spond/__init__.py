@@ -47,5 +47,13 @@ class SpondHTTPError(ValueError):
         super().__init__(f"Request failed (HTTP {status}).")
 
 
+class LoginHTTPError(SpondHTTPError, AuthenticationError):
+    """Login returned HTTP 408, 5xx or 429 without an explicit lockout.
+
+    Catch this before AuthenticationError to distinguish an HTTP failure
+    from a rejected login. The SDK never repeats this request automatically.
+    """
+
+
 class InvalidResponseError(ValueError):
     """A successful response could not be used as the expected data type."""

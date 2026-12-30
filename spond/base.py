@@ -17,17 +17,26 @@ from typing import ClassVar, Self
 
 import aiohttp
 
-from spond import AuthenticationError, UnauthorizedError
+from spond import AuthenticationError, LoginHTTPError, UnauthorizedError
 from spond._http import (
     DisconnectedError,
     ReadRetries,
     TransientHTTPError,
     read_object,
     request,
+    response_delay,
 )
 
 # Only known, fixed diagnostic codes may appear in login errors.
 _SAFE_LOGIN_ERROR_CODES = ("twoFactorRequired", "outOfLoginAttempts")
+
+
+def _is_login_lockout(result: object) -> bool:
+    if not isinstance(result, dict):
+        return False
+    return result.get("errorKey") == "outOfLoginAttempts" or any(
+        result.get(key) in (1002, "1002") for key in ("errorCode", "code")
+    )
 
 
 class _SharedLogin:
@@ -177,7 +186,7 @@ class _SpondBase(ABC):
     def require_authentication(func: Callable):
         """Share one automatic login across concurrent calls on this client.
 
-        Authentication failures close the session before reaching the callers.
+        Rejected logins close the session. LoginHTTPError leaves it open.
         Calls with an existing token and explicit login() calls are unchanged.
         """
 
@@ -254,6 +263,9 @@ class _SpondBase(ABC):
         """Share authentication and session cleanup across concurrent callers."""
         try:
             await self.login()
+        except LoginHTTPError:
+            # A later caller may try again on this session.
+            raise
         except AuthenticationError:
             await self.clientsession.close()
             raise
@@ -265,6 +277,8 @@ class _SpondBase(ABC):
 
         Raises
         ------
+        LoginHTTPError
+            For HTTP 408, 5xx or 429 without an explicit lockout. The session stays open.
         AuthenticationError
             If login is rejected or the response does not contain a usable token.
         """
@@ -282,12 +296,23 @@ class _SpondBase(ABC):
             allow_redirects=False,
         ) as r:
             status = r.status
+            if status == 408 or 500 <= status < 600:
+                raise LoginHTTPError(status, response_delay(r))
             try:
                 login_result = await r.json()
             except (aiohttp.ContentTypeError, ValueError, RecursionError):
+                if status == 429:
+                    raise LoginHTTPError(status, response_delay(r)) from None
                 raise AuthenticationError(
                     f"Login failed (HTTP {status}). Invalid JSON response."
                 ) from None
+            if status == 429:
+                # An explicit lockout must still stop automatic logins.
+                if _is_login_lockout(login_result):
+                    raise AuthenticationError(
+                        "Login failed (HTTP 429). outOfLoginAttempts"
+                    )
+                raise LoginHTTPError(status, response_delay(r))
         self.token = self._extract_access_token(login_result, status=status)
 
     @classmethod

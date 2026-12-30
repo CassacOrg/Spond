@@ -781,18 +781,23 @@ class TestLogin:
             aiohttp.ContentTypeError(None, ()),
         ],
     )
+    @pytest.mark.parametrize("status", [200, 502])
     @patch("aiohttp.ClientSession.post")
     async def test_login__invalid_json_raises_authentication_error(
-        self, mock_post, error
+        self, mock_post, error, status
     ) -> None:
         response = mock_post.return_value.__aenter__.return_value
-        response.status = 502
+        response.status = status
         response.json = AsyncMock(side_effect=error)
         s = Spond(MOCK_USERNAME, MOCK_PASSWORD)
         try:
-            with pytest.raises(AuthenticationError, match="502") as exc_info:
+            with pytest.raises(AuthenticationError, match=str(status)) as exc_info:
                 await s.login()
             assert "SYNTHETIC_SECRET" not in str(exc_info.value)
+            if status == 200:
+                response.json.assert_awaited_once()
+            else:
+                response.json.assert_not_awaited()
             assert s.token is None
         finally:
             await s.clientsession.close()

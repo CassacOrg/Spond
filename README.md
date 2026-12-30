@@ -145,7 +145,26 @@ For API and chat requests, handle these errors before using the result.
 Both `SpondHTTPError` and `InvalidResponseError` inherit from `ValueError`.
 For transient HTTP statuses, `error.retry_after` gives the requested delay in
 seconds when the header is usable. Otherwise it is `None`.
-Login responses retain their separate `AuthenticationError` handling.
+
+### Login failures
+
+For both Core and Club, catch `spond.LoginHTTPError` **before**
+`AuthenticationError` or `SpondHTTPError`. It inherits from both for
+compatibility. It carries the numeric `status` and a validated `retry_after`
+delay in seconds when available.
+
+| Login outcome | Automatic login (including reauthentication) | Explicit `login()` |
+| --- | --- | --- |
+| HTTP 408, 5xx or 429 without a lockout | `LoginHTTPError`, session stays open | Same |
+| Rejected credentials, explicit 429 lockout or unusable token | `AuthenticationError`, session closes | `AuthenticationError`, session stays open |
+
+A failed login clears the bearer token. The client ignores 408 and 5xx
+response bodies. On 429 it checks for an explicit lockout (`outOfLoginAttempts`
+or code `1002`) and never accepts a token. No login is replayed. A later
+call on an open client can start a new login. Respect rate limits before
+making that call.
+Use `async with` or close the client in `finally` even after a login error.
+A 401 on an already authenticated request follows the separate rules above.
 
 Normal error messages omit server bodies and request URLs. Avoid logging
 request objects, exception internals or tracebacks that include local variables.
