@@ -27,6 +27,34 @@ jobs:
       uses: actions/setup-python@v7
       with:
         python-version: ${{ matrix.python-version }}
+    - name: Verify a pinned Git install outside the checkout
+      if: matrix.python-version == '3.13'
+      timeout-minutes: 3
+      working-directory: ${{ runner.temp }}
+      run: |
+        python -m venv sdk-check
+        sdk-check/bin/python -m pip install "spond @ git+https://github.com/CassacOrg/Spond.git@${GITHUB_SHA}"
+        sdk-check/bin/python -m pip check
+        sdk-check/bin/python -I - <<'PYTHON'
+        import json
+        import os
+        import tomllib
+        from importlib.metadata import distribution
+        from inspect import getfile
+        from pathlib import Path
+        from spond.spond import Spond
+
+        root = Path(os.environ["GITHUB_WORKSPACE"])
+        package = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["poetry"]
+        dist = distribution("spond")
+        source = json.loads(dist.read_text("direct_url.json"))
+        assert source["url"] == "https://github.com/CassacOrg/Spond.git"
+        assert source["vcs_info"]["commit_id"] == os.environ["GITHUB_SHA"]
+        assert dist.version == package["version"] and "+cassacorg." in dist.version
+        assert "Repository, https://github.com/CassacOrg/Spond" in dist.metadata.get_all("Project-URL")
+        assert Path(getfile(Spond)).resolve() == dist.locate_file("spond/spond.py").resolve()
+        print(dist.version, source["vcs_info"]["commit_id"])
+        PYTHON
     - name: Install Poetry
       uses: snok/install-poetry@v1
       with:

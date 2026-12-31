@@ -1,11 +1,61 @@
-# Spond
-![spond logo](https://github.com/Olen/Spond/blob/main/images/spond-logo.png?raw=true)
+# Spond SDK · CassacOrg
 
-Simple, unofficial library with some example scripts to access data from the [Spond](https://spond.com/) API.
+This is the [CassacOrg fork](https://github.com/CassacOrg/Spond) of
+[Ola Thoresen's unofficial Spond library](https://github.com/Olen/Spond).
+It keeps the v1 Python imports for Core and Club.
 
-## Install
+## Install the CassacOrg fork
 
-`pip install spond`
+Use Git and Python 3.11 or later. Copy the full 40-character commit ID from
+the [commit history](https://github.com/CassacOrg/Spond/commits/main/)
+after checking that the tests passed for that revision. Replace the
+placeholder below and run these commands outside the source checkout
+in a new directory (Linux or macOS).
+
+```sh
+export SPOND_COMMIT='<full commit ID>'
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install "spond @ git+https://github.com/CassacOrg/Spond.git@${SPOND_COMMIT}"
+python -m pip check
+```
+
+Verify the source recorded by pip in the same shell. This also checks that
+Python imports the installed SDK. No Spond credentials are needed.
+
+```sh
+python -I - <<'PY'
+import json
+import os
+from importlib.metadata import distribution
+from inspect import getfile
+from pathlib import Path
+from spond.spond import Spond
+
+dist = distribution("spond")
+source = json.loads(dist.read_text("direct_url.json") or "{}")
+vcs = source.get("vcs_info", {})
+if (source.get("url") != "https://github.com/CassacOrg/Spond.git"
+        or vcs.get("vcs") != "git"
+        or vcs.get("commit_id") != os.environ["SPOND_COMMIT"]):
+    raise SystemExit("Unexpected SDK source or commit")
+if Path(getfile(Spond)).resolve() != dist.locate_file("spond/spond.py").resolve():
+    raise SystemExit("Unexpected SDK import path")
+print(dist.version, source["url"], vcs["commit_id"])
+PY
+```
+
+Both projects use the distribution name `spond`. A plain `pip install spond`
+selects the package index. Keep the full Git reference in your project's
+requirements and use a fresh environment when switching revisions.
+
+### Versioning
+
+In `1.2.1+cassacorg.1`, `1.2.1` is the upstream base and `cassacorg.1`
+identifies our first downstream build series. Increment the local number
+for each new downstream release on that base. Multiple commits can share a
+version during development. The commit ID identifies the exact SDK source.
+Lock dependencies separately if you need to reproduce the entire environment.
 
 ### Requirements
 
@@ -361,14 +411,8 @@ Demonstrates most `get...()` methods.
 
 ## API documentation
 
-The library's API documentation is generated from the docstrings in `spond/`
-using [pdoc](https://pdoc.dev/) and published to GitHub Pages on every push
-to `main`:
-
-**[https://olen.github.io/Spond/](https://olen.github.io/Spond/)**
-
-To browse the same docs locally (useful when iterating on docstrings),
-install the dev dependencies and start the pdoc dev server:
+[Olen's documentation](https://olen.github.io/Spond/) covers upstream.
+To browse the API for this fork, run these commands from its checkout:
 
 ```shell
 poetry install
