@@ -137,3 +137,52 @@ async def test_existing_chat_skips_recipient_lookup():
         client._post_message.assert_awaited_once_with(
             {"chatId": "thread", "text": "hello", "type": "TEXT"}
         )
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        {},
+        {"user": "member-one"},
+        {"group_uid": "chosen"},
+        {"user": " ", "group_uid": "chosen"},
+        {"user": 1, "group_uid": "chosen"},
+        {"user": "member-one", "group_uid": ""},
+        {"user": "member-one", "group_uid": False},
+    ],
+)
+async def test_invalid_new_chat_target_never_logs_in(target):
+    async with Spond("test@example.invalid", "unused") as client:
+        client.login = AsyncMock()
+        client.get_groups = AsyncMock()
+        client._login_chat = AsyncMock()
+        client._post_message = AsyncMock()
+        with pytest.raises(ValueError) as error:
+            await client.send_message("PRIVATE", **target)
+        assert "PRIVATE" not in str(error.value)
+        client.login.assert_not_awaited()
+        client.get_groups.assert_not_awaited()
+        client._login_chat.assert_not_awaited()
+        client._post_message.assert_not_awaited()
+
+
+@pytest.mark.parametrize("chat_id", ["", " \t\n", False, 42, ["PRIVATE"]])
+async def test_invalid_chat_id_never_falls_back_to_recipient(chat_id):
+    async with Spond("test@example.invalid", "unused") as client:
+        setup_client(client, [person("one")])
+        client._chat_recipient = AsyncMock()
+        with pytest.raises(ValueError, match="chat_id") as error:
+            await client.send_message("PRIVATE", "member-one", "chosen", chat_id)
+        assert "PRIVATE" not in str(error.value)
+        client._chat_recipient.assert_not_awaited()
+        client._login_chat.assert_not_awaited()
+        client._post_message.assert_not_awaited()
+
+
+async def test_valid_chat_id_and_text_are_sent_unchanged():
+    async with Spond("test@example.invalid", "unused") as client:
+        setup_client(client, [])
+        await client.send_message("  Hi!\n", "", "", chat_id="thread/A+B")
+        client._post_message.assert_awaited_once_with(
+            {"chatId": "thread/A+B", "text": "  Hi!\n", "type": "TEXT"}
+        )

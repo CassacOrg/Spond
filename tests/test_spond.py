@@ -462,8 +462,7 @@ class TestSendMessage:
     async def test_send_message__continues_chat_when_chat_id_given(
         self, mock_post, mock_token, s
     ) -> None:
-        """With `chat_id`, the call should route through `_continue_chat()`
-        and properly await it (regression: the await was missing)."""
+        """An existing thread must return the awaited response, not a coroutine."""
         s.token = mock_token
         s._auth = "MOCK_CHAT_AUTH"
         s._chat_url = "https://chat.example.invalid"
