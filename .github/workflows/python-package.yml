@@ -29,10 +29,11 @@ jobs:
         python-version: ${{ matrix.python-version }}
     - name: Verify a pinned Git install outside the checkout
       if: matrix.python-version == '3.13'
+      timeout-minutes: 3
       working-directory: ${{ runner.temp }}
       run: |
         python -m venv sdk-check
-        sdk-check/bin/python -m pip install "spond @ git+file://${GITHUB_WORKSPACE}@${GITHUB_SHA}"
+        sdk-check/bin/python -m pip install "spond @ git+https://github.com/CassacOrg/Spond.git@${GITHUB_SHA}"
         sdk-check/bin/python -m pip check
         sdk-check/bin/python -I - <<'PYTHON'
         import json
@@ -47,7 +48,7 @@ jobs:
         package = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["poetry"]
         dist = distribution("spond")
         source = json.loads(dist.read_text("direct_url.json"))
-        assert source["url"] == root.as_uri()
+        assert source["url"] == "https://github.com/CassacOrg/Spond.git"
         assert source["vcs_info"]["commit_id"] == os.environ["GITHUB_SHA"]
         assert dist.version == package["version"] and "+cassacorg." in dist.version
         assert "Repository, https://github.com/CassacOrg/Spond" in dist.metadata.get_all("Project-URL")
