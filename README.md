@@ -4,6 +4,8 @@ This is the [CassacOrg fork](https://github.com/CassacOrg/Spond) of
 [Ola Thoresen's unofficial Spond library](https://github.com/Olen/Spond).
 It keeps the v1 Python imports for Core and Club.
 
+See the [changelog](CHANGELOG.md) for upgrade notes and changes since the fork.
+
 ## Install the CassacOrg fork
 
 Use Git and Python 3.11 or later. Copy the full 40-character commit ID from

@@ -53,6 +53,14 @@ jobs:
         assert dist.version == package["version"] and "+cassacorg." in dist.version
         assert "Repository, https://github.com/CassacOrg/Spond" in dist.metadata.get_all("Project-URL")
         assert Path(getfile(Spond)).resolve() == dist.locate_file("spond/spond.py").resolve()
+        installed = dist.locate_file("spond")
+        modules = {p.relative_to(root / "spond") for p in (root / "spond").rglob("*.py")}
+        assert modules == {p.relative_to(installed) for p in installed.rglob("*.py")}
+        for path in modules:
+            assert (installed / path).read_bytes() == (root / "spond" / path).read_bytes(), path
+        licenses = [p for p in dist.files if p.name == "LICENSE"]
+        assert any(dist.locate_file(p).read_bytes() == (root / "LICENSE").read_bytes() for p in licenses)
+        print(f"Verified {len(modules)} installed modules and LICENSE")
         print(dist.version, source["vcs_info"]["commit_id"])
         PYTHON
     - name: Install Poetry
