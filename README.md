@@ -20,6 +20,13 @@ your dependencies again. CI runs the SDK tests with both the normal Poetry
 resolution and the minimum version on Python 3.11 through 3.15. Each job
 checks that Poetry uses the requested Python version before running the tests.
 
+The separate **Latest dependencies** workflow checks for breakage between
+commits. Every Monday at 05:17 UTC it resolves fresh versions within the
+declared constraints on Python 3.15, lists the installed packages, runs
+`pip check` and tests the SDK. It also runs on PRs that change the workflow.
+To rerun it, choose **Actions → Latest dependencies → Run workflow**.
+Any lock file changes stay on the runner. Dependabot and regular CI are unchanged.
+
 ## Usage
 
 You need a username and password from Spond
