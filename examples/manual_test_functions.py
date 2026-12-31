@@ -21,10 +21,13 @@ MAX_TRANSACTIONS = 10
 
 
 async def main() -> None:
+    async with spond.Spond(username=username, password=password) as s:
+        await _check_core(s)
+    async with club.SpondClub(username=username, password=password) as sc:
+        await _check_club(sc)
 
-    # SPOND
-    s = spond.Spond(username=username, password=password)
 
+async def _check_core(s: spond.Spond) -> None:
     # Profile
     print("\nGetting profile...")
     profile = await s.get_profile()
@@ -75,10 +78,8 @@ async def main() -> None:
         temp_file.write(data)
         print(f"Check out {temp_file.name}")
 
-    await s.clientsession.close()
 
-    # SPOND CLUB
-    sc = club.SpondClub(username=username, password=password)
+async def _check_club(sc: club.SpondClub) -> None:
     print(f"\nGetting up to {MAX_TRANSACTIONS} transactions...")
 
     # Transactions
@@ -89,8 +90,6 @@ async def main() -> None:
     print(f"{len(transactions)} transactions:")
     for i, t in enumerate(transactions):
         print(f"[{i}] {_transaction_summary(t)}")
-
-    await sc.clientsession.close()
 
 
 def _profile_summary(profile: JSONDict) -> str:
@@ -147,6 +146,4 @@ def _abbreviate(text: str, length: int) -> str:
 
 
 if __name__ == "__main__":
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
     asyncio.run(main())
