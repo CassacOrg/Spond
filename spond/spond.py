@@ -485,32 +485,10 @@ class Spond(_SpondBase):
             "get", "/chats/", read_list, params={"max": limit}
         )
 
+    @_SpondBase.require_authentication
     async def _post_message(self, data: JSONDict) -> JSONDict:
         return await self._chat_request("post", "/messages", read_object, json=data)
 
-    @_SpondBase.require_authentication
-    async def _continue_chat(self, chat_id: str, text: str) -> JSONDict:
-        """Append a text message to an existing chat thread.
-
-        Internal helper used by `send_message` when called with `chat_id`.
-        Performs the lazy chat-server login (`_login_chat`) on first use.
-
-        Parameters
-        ----------
-        chat_id : str
-            Identifier of the existing chat to continue.
-        text : str
-            Message body to send.
-
-        Returns
-        -------
-        JSONDict
-            The Spond API response for the send operation.
-        """
-        data = {"chatId": chat_id, "text": text, "type": "TEXT"}
-        return await self._post_message(data)
-
-    @_SpondBase.require_authentication
     async def send_message(
         self,
         text: str,
@@ -542,8 +520,8 @@ class Spond(_SpondBase):
             UID of the group that scopes the new chat. Required when `chat_id`
             is not given.
         chat_id : str, optional
-            Identifier of an existing chat to continue. When provided,
-            `user` and `group_uid` are not consulted.
+            A nonblank string identifying an existing chat. When provided,
+            `user` and `group_uid` are not consulted, even if the ID is invalid.
 
         Returns
         -------
@@ -553,13 +531,17 @@ class Spond(_SpondBase):
         Raises
         ------
         ValueError
-            Missing or ambiguous recipient, missing group identifier, or
-            unusable membership data.
+            Invalid chat ID, missing or ambiguous recipient, missing group
+            identifier, or unusable membership data.
         KeyError
             The group or recipient was not found in the selected scope.
         """
         if chat_id is not None:
-            return await self._continue_chat(chat_id, text)
+            if not isinstance(chat_id, str) or not chat_id.strip():
+                raise ValueError("chat_id must be a nonblank string or None.")
+            return await self._post_message(
+                {"chatId": chat_id, "text": text, "type": "TEXT"}
+            )
         if group_uid is None or user is None:
             raise ValueError(
                 "send_message requires either chat_id (to continue an existing "

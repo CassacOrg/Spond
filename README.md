@@ -280,6 +280,10 @@ Get up to 100 recent chats by default. Use `max_chats` to change the limit.
 ### send_message(text, user=None, group_uid=None, chat_id=None)
 Send a message with content `text`.
 An existing `chat_id` takes precedence and skips recipient lookup.
+It must be a nonblank string. An invalid ID raises `ValueError` without
+falling back to the supplied recipient. Omit `chat_id` or pass `None`
+to start a new chat. The client checks the required identifiers for
+type and blank values before login or any other HTTP request.
 For a new chat, supply both `user` and `group_uid`. Only members and guardians
 in that group are considered. Use a profile ID or member ID when possible.
 Exact email and full name matches also work.
