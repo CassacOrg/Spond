@@ -35,7 +35,11 @@ args = parser.parse_args()
 
 
 async def main() -> None:
-    session = spond.Spond(username=username, password=password)
+    async with spond.Spond(username=username, password=password) as session:
+        await _export_attendance(session)
+
+
+async def _export_attendance(session: spond.Spond) -> None:
     events = await session.get_events(min_start=args.f, max_start=args.t)
     EXPORT_DIRPATH.mkdir(exist_ok=True)
 
@@ -119,8 +123,6 @@ async def main() -> None:
                         ]
                     )
 
-    await session.clientsession.close()
-
 
 async def _derive_member_name(spond_session, member_id: str) -> str:
     """Return full name, or id if member can't be matched."""
@@ -138,6 +140,5 @@ def _sanitise_filename(input_str: str) -> str:
     return re.sub(r"(?u)[^-\w.]", "", output_str)
 
 
-loop = asyncio.new_event_loop()
-asyncio.set_event_loop(loop)
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())

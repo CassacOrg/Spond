@@ -12,10 +12,11 @@ EXPORT_DIRPATH = Path("./exports")
 
 
 async def main() -> None:
-    s = spond.Spond(username=username, password=password)
     c = Calendar()
     c.method = "PUBLISH"
-    events = await s.get_events()
+    async with spond.Spond(username=username, password=password) as s:
+        events = await s.get_events()
+
     EXPORT_DIRPATH.mkdir(exist_ok=True)
     ics_filepath = EXPORT_DIRPATH / "spond.ics"
 
@@ -41,9 +42,6 @@ async def main() -> None:
     with ics_filepath.open("w") as out_file:
         out_file.writelines(c)
 
-    await s.clientsession.close()
 
-
-loop = asyncio.new_event_loop()
-asyncio.set_event_loop(loop)
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())

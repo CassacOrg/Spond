@@ -27,11 +27,11 @@ if args.max < 1:
 
 
 async def main() -> None:
-    s = SpondClub(username=username, password=password)
-    transactions = await s.get_transactions(club_id=club_id, max_items=args.max)
+    async with SpondClub(username=username, password=password) as s:
+        transactions = await s.get_transactions(club_id=club_id, max_items=args.max)
+
     if not transactions:
         print("No transactions found.")
-        await s.clientsession.close()
         return
 
     EXPORT_DIRPATH.mkdir(exist_ok=True)
@@ -45,9 +45,7 @@ async def main() -> None:
             writer.writerow(t)
 
     print(f"Collected {len(transactions)} transactions. Written to {csv_filepath}")
-    await s.clientsession.close()
 
 
-loop = asyncio.new_event_loop()
-asyncio.set_event_loop(loop)
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())
