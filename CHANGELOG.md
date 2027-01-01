@@ -3,10 +3,10 @@
 This log covers the CassacOrg fork of [Olen/Spond](https://github.com/Olen/Spond).
 The first entry describes changes since the [v1.2.1 starting point](https://github.com/CassacOrg/Spond/commit/51bca88edde0d22b6eac3fe81e3ab1b2dd8bf1ff).
 
-## Unreleased
+## 1.2.1+cassacorg.1 — 2027-01-01
 
-Planned first CassacOrg release `1.2.1+cassacorg.1`. The distribution and
-Python import name remain `spond`. [Install from a full Git commit ID](README.md#install-the-cassacorg-fork)
+This is the first CassacOrg release. The distribution and Python import
+name remain `spond`. [Install from a full Git commit ID](README.md#install-the-cassacorg-fork)
 to select the exact revision of this fork.
 
 ### Upgrading from 1.2.1
